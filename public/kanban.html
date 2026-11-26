@@ -10,149 +10,156 @@
 <title>何為設計 進度看板</title>
 <link rel="manifest" href="/kanban-manifest.json">
 <style>
-:root {
-  --bg:      #111;
-  --surface: #1c1c1c;
-  --border:  #2e2e2e;
-  --fg:      #e8e8e8;
-  --muted:   #888;
-  --urgent:  #e05c3a;
-  --warn:    #d4a017;
-  --ok:      #5c8c5c;
-  --ff: "Microsoft JhengHei","微軟正黑體","PingFang TC","Noto Sans TC",sans-serif;
-  --r: 4px;
-  color-scheme: dark;
+:root{
+  --bg:#111; --surface:#1c1c1c; --sunk:#161616; --border:#2e2e2e; --fg:#e8e8e8; --muted:#8c8c8c;
+  --urgent:#d9735c; --warn:#c9a84c; --ok:#6aaa8a;
+  --ff:"Microsoft JhengHei","微軟正黑體","PingFang TC","Noto Sans TC",sans-serif;
+  --r:4px; color-scheme:dark;
 }
-@media (prefers-color-scheme: light) {
-  :root:not([data-theme="dark"]) {
-    --bg:#f2f2f0; --surface:#fff; --border:#ddd; --fg:#111; --muted:#666;
-    color-scheme: light;
+@media (prefers-color-scheme: light){
+  :root:not([data-theme="dark"]){
+    --bg:#f5f5f5; --surface:#fff; --sunk:#f0f0f0; --border:#e0e0e0; --fg:#333; --muted:#777;
+    --urgent:#b5564a; --warn:#94761f; --ok:#44805f; color-scheme:light;
   }
 }
-:root[data-theme="light"] {
-  --bg:#f2f2f0; --surface:#fff; --border:#ddd; --fg:#111; --muted:#666;
-  color-scheme: light;
+:root[data-theme="light"]{
+  --bg:#f5f5f5; --surface:#fff; --sunk:#f0f0f0; --border:#e0e0e0; --fg:#333; --muted:#777;
+  --urgent:#b5564a; --warn:#94761f; --ok:#44805f; color-scheme:light;
 }
 *,*::before,*::after{box-sizing:border-box;margin:0;padding:0}
+[hidden]{display:none!important}
 html,body{height:100%;font-family:var(--ff);background:var(--bg);color:var(--fg);font-size:14px;line-height:1.5}
-body{display:flex;flex-direction:column;
-  padding-left:max(0px,env(safe-area-inset-left,0px));
-  padding-right:max(0px,env(safe-area-inset-right,0px))}
-body::before{content:"";position:fixed;inset:0 0 auto;height:env(safe-area-inset-top,0px);z-index:60;background:var(--bg)}
-button{font-family:var(--ff);cursor:pointer;border:none;background:none;color:var(--fg)}
+body{display:flex;flex-direction:column;padding-left:env(safe-area-inset-left,0px);padding-right:env(safe-area-inset-right,0px)}
+button,input,select,textarea{font-family:var(--ff);color:var(--fg)}
+button{cursor:pointer;border:none;background:none}
 
-header{
-  position:sticky;top:env(safe-area-inset-top,0px);z-index:50;
-  background:var(--bg);border-bottom:1px solid var(--border);
-  display:flex;align-items:center;justify-content:space-between;
-  padding:12px max(16px,env(safe-area-inset-left,0px));
-  padding-left:max(16px,env(safe-area-inset-left,0px));
-  padding-right:max(16px,env(safe-area-inset-right,0px));
-}
-.logo{font-size:13px;letter-spacing:.15em;color:var(--muted);text-transform:uppercase}
+header{display:flex;align-items:center;justify-content:space-between;gap:12px;
+  padding:calc(12px + env(safe-area-inset-top,0px)) 16px 12px;border-bottom:1px solid var(--border);flex-shrink:0}
+.logo{font-size:13px;letter-spacing:.15em;color:var(--muted);white-space:nowrap}
 .logo strong{color:var(--fg)}
-.hdr-r{display:flex;gap:8px;align-items:center}
-.sync-status{font-size:11px;color:var(--muted);letter-spacing:.03em;transition:color .3s}
-.sync-status.syncing{color:var(--warn)}
-.sync-status.ok{color:var(--ok)}
-.sync-status.err{color:var(--urgent)}
-.btn-icon{width:32px;height:32px;display:grid;place-items:center;border-radius:var(--r);transition:background .15s;font-size:16px}
+.hdr-r{display:flex;gap:8px;align-items:center;min-width:0}
+.sync{font-size:11px;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.sync.busy{color:var(--warn)} .sync.ok{color:var(--ok)} .sync.err{color:var(--urgent)}
+.btn-icon{width:32px;height:32px;display:grid;place-items:center;border-radius:var(--r);font-size:16px;flex-shrink:0}
 .btn-icon:hover{background:var(--border)}
-.btn-add{font-size:12px;letter-spacing:.05em;padding:6px 14px;border-radius:var(--r);background:var(--fg);color:var(--bg);font-weight:600}
-.btn-add:hover{opacity:.85}
+.btn{font-size:12px;padding:6px 12px;border-radius:var(--r);border:1px solid var(--border);background:none;white-space:nowrap}
+.btn:hover{background:var(--border)}
+.btn.primary{background:var(--fg);color:var(--bg);border-color:var(--fg);font-weight:700}
+.btn.primary:hover{opacity:.85}
+.btn.danger{color:var(--urgent)}
+.btn.on{background:var(--fg);color:var(--bg);border-color:var(--fg)}
+.btn:disabled{opacity:.5;cursor:default}
 
-.stats{display:flex;border-bottom:1px solid var(--border);
-  padding:0 max(16px,env(safe-area-inset-left,0px))}
-.stat{flex:1;text-align:center;padding:10px 0}
-.stat+.stat{border-left:1px solid var(--border)}
-.stat-num{font-size:20px;font-variant-numeric:tabular-nums;font-weight:700}
-.stat-label{font-size:11px;color:var(--muted);letter-spacing:.08em}
-.stat-num.u{color:var(--urgent)}
-.stat-num.w{color:var(--warn)}
+#banner{display:flex;gap:10px;align-items:center;flex-wrap:wrap;padding:10px 16px;font-size:12px;
+  border-bottom:1px solid var(--urgent);color:var(--urgent);flex-shrink:0}
+#banner span{flex:1;min-width:180px}
 
-.filter-bar{display:flex;gap:8px;overflow-x:auto;scrollbar-width:none;
-  padding:10px max(16px,env(safe-area-inset-left,0px));
-  border-bottom:1px solid var(--border)}
-.filter-bar::-webkit-scrollbar{display:none}
-.chip{flex-shrink:0;font-size:12px;padding:4px 12px;border-radius:20px;
-  border:1px solid var(--border);background:none;color:var(--muted);transition:all .15s;cursor:pointer}
-.chip.active{background:var(--fg);color:var(--bg);border-color:var(--fg)}
+main{flex:1;overflow-y:auto;padding:14px 16px calc(40px + env(safe-area-inset-bottom,0px))}
+.wrap{max-width:1060px;margin:0 auto;display:flex;flex-direction:column;gap:12px}
 
-main{flex:1;overflow-y:auto;
-  padding:12px max(16px,env(safe-area-inset-right,0px)) 32px max(16px,env(safe-area-inset-left,0px));
-  padding-bottom:max(32px,env(safe-area-inset-bottom,32px))}
-#card-list{display:flex;flex-direction:column;gap:8px}
-.empty{text-align:center;color:var(--muted);padding:48px 16px;font-size:13px}
-.empty-icon{font-size:32px;margin-bottom:8px}
+.stats{display:grid;grid-template-columns:repeat(4,1fr);gap:8px}
+.stat{background:var(--surface);border:1px solid var(--border);border-radius:var(--r);padding:10px;text-align:center}
+button.stat:hover{border-color:var(--muted)}
+.stat b{display:block;font-size:20px;font-variant-numeric:tabular-nums}
+.stat small{font-size:11px;color:var(--muted);letter-spacing:.06em}
+.stat.u b{color:var(--urgent)} .stat.w b{color:var(--warn)}
 
-.card{background:var(--surface);border:1px solid var(--border);border-radius:var(--r);
-  padding:14px 16px;display:grid;gap:10px;cursor:pointer;transition:border-color .15s}
+.tabs{display:flex;border-bottom:1px solid var(--border)}
+.tab{padding:7px 16px 9px;font-size:13px;color:var(--muted);border-bottom:2px solid transparent;margin-bottom:-1px}
+.tab.on{color:var(--fg);border-bottom-color:var(--fg)}
+.chips{display:flex;gap:6px;flex-wrap:wrap}
+.chip{font-size:12px;padding:4px 12px;border-radius:var(--r);border:1px solid var(--border);color:var(--muted)}
+.chip.on{background:var(--fg);color:var(--bg);border-color:var(--fg)}
+
+.list{display:flex;flex-direction:column;gap:8px}
+.empty{text-align:center;color:var(--muted);padding:40px 16px;font-size:13px}
+.card{background:var(--surface);border:1px solid var(--border);border-radius:var(--r);padding:14px 16px;display:grid;gap:8px;text-align:left;width:100%}
 .card:hover{border-color:var(--muted)}
-.card.urgent{border-left:3px solid var(--urgent)}
-.card.warn{border-left:3px solid var(--warn)}
-.card-top{display:flex;align-items:flex-start;justify-content:space-between;gap:12px}
-.card-id{font-size:11px;letter-spacing:.1em;color:var(--muted);font-variant-numeric:tabular-nums}
-.card-name{font-size:15px;font-weight:600}
-.phase-pill{font-size:11px;padding:2px 8px;border-radius:2px;
-  border:1px solid var(--border);color:var(--muted);flex-shrink:0;letter-spacing:.05em}
-.card-meta{display:flex;flex-wrap:wrap;gap:6px 16px;font-size:12px;color:var(--muted)}
-.meta-item{display:flex;align-items:center;gap:4px}
-.deadline{font-variant-numeric:tabular-nums}
-.deadline.urgent{color:var(--urgent);font-weight:600}
-.deadline.warn{color:var(--warn);font-weight:600}
-.todo-preview{font-size:12px;color:var(--muted);border-top:1px solid var(--border);
-  padding-top:8px;display:flex;gap:6px;align-items:flex-start}
-.todo-dot{width:5px;height:5px;border-radius:50%;background:var(--muted);flex-shrink:0;margin-top:5px}
-.todo-dot.done{background:var(--ok)}
+.card.urgent{border-left:3px solid var(--urgent)} .card.warn{border-left:3px solid var(--warn)}
+.row{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.between{justify-content:space-between}
+.grow{flex:1;min-width:0}
+.muted{color:var(--muted)} .small{font-size:12px} .xs{font-size:11px;letter-spacing:.06em}
+.t-urgent{color:var(--urgent)} .t-warn{color:var(--warn)} .t-ok{color:var(--ok)}
+.name{font-size:15px;font-weight:700;overflow-wrap:anywhere}
+.pill{font-size:11px;padding:1px 8px;border-radius:2px;border:1px solid var(--border);color:var(--muted);white-space:nowrap}
+.pill.pay{color:var(--warn);border-color:var(--warn)}
+.bar{height:3px;background:var(--sunk);border-radius:2px;flex:1;overflow:hidden;min-width:60px}
+.bar i{display:block;height:100%;background:var(--muted)}
+.bar i.full{background:var(--ok)}
 
-.modal-bg{display:none;position:fixed;inset:0;z-index:100;
-  background:rgba(0,0,0,.72);align-items:flex-end;
-  padding:env(safe-area-inset-top,0px) 0 0}
-.modal-bg.open{display:flex}
-.modal{width:100%;max-height:92dvh;overflow-y:auto;
-  background:var(--surface);border-radius:8px 8px 0 0;
-  padding:24px max(16px,env(safe-area-inset-right,0px)) max(32px,env(safe-area-inset-bottom,32px)) max(16px,env(safe-area-inset-left,0px))}
-.modal-header{display:flex;justify-content:space-between;align-items:center;margin-bottom:20px}
-.modal-title{font-size:15px;font-weight:700;letter-spacing:.05em}
-.modal-close{font-size:20px;color:var(--muted);line-height:1}
-.form-grid{display:flex;flex-direction:column;gap:14px}
-.field label{display:block;font-size:11px;letter-spacing:.1em;color:var(--muted);margin-bottom:5px;text-transform:uppercase}
-.field input,.field select,.field textarea{
-  width:100%;background:var(--bg);border:1px solid var(--border);
-  border-radius:var(--r);color:var(--fg);font-family:var(--ff);
-  font-size:14px;padding:9px 11px;outline:none;transition:border-color .15s}
-.field input:focus,.field select:focus,.field textarea:focus{border-color:var(--muted)}
-.field textarea{resize:vertical;min-height:60px}
-.field select option{background:var(--surface)}
+.panel{background:var(--surface);border:1px solid var(--border);border-radius:var(--r);padding:14px 16px;display:grid;gap:10px}
+.info{display:grid;grid-template-columns:repeat(auto-fit,minmax(130px,1fr));gap:10px}
+.info div span{display:block;font-size:11px;color:var(--muted);letter-spacing:.08em}
+.note{font-size:12px;color:var(--muted);background:var(--sunk);padding:7px 10px;border-radius:var(--r);white-space:pre-wrap;overflow-wrap:anywhere}
+
+.ms-list{display:flex;flex-wrap:wrap;gap:6px}
+.ms{display:flex;align-items:center;gap:6px;padding:5px 10px;border:1px solid var(--border);border-radius:var(--r);background:var(--sunk);font-size:12px}
+.ms.done{border-color:var(--ok);color:var(--ok)}
+.ms.done .ms-label{text-decoration:line-through}
+.ms input[type=text]{width:120px;background:var(--bg);border:1px solid var(--border);border-radius:2px;padding:3px 6px;font-size:12px}
+input[type=checkbox]{width:16px;height:16px;accent-color:var(--ok);flex-shrink:0;cursor:pointer}
+
+.group-head{font-size:12px;color:var(--muted);padding:4px 0;text-align:left}
+.task{background:var(--surface);border:1px solid var(--border);border-radius:var(--r)}
+.task.pay{border-color:var(--warn)}
+.task.done{opacity:.6}
+.task-main{display:flex;gap:10px;padding:10px 12px;align-items:flex-start}
+.task-main>input{margin-top:3px}
+.task-body{flex:1;min-width:0;text-align:left}
+.task-name{font-size:13px;overflow-wrap:anywhere}
+.done .task-name,.sub.done .sub-name{text-decoration:line-through;color:var(--muted)}
+.task-more{border-top:1px solid var(--border);padding:10px 12px 12px 38px;display:grid;gap:8px}
+.sub{display:flex;gap:8px;align-items:center;font-size:13px}
+.sub-name{flex:1;min-width:0;overflow-wrap:anywhere}
+.x{padding:2px 7px;color:var(--muted);font-size:15px;line-height:1.2;border-radius:var(--r)}
+.x:hover{background:var(--border)}
+.inline{flex:1;min-width:0;background:var(--bg);border:1px solid var(--border);border-radius:var(--r);padding:7px 10px;font-size:13px;outline:none}
+.thumbs{display:flex;gap:6px;flex-wrap:wrap}
+.thumbs a{width:64px;height:64px;border:1px solid var(--border);border-radius:var(--r);overflow:hidden;font-size:10px;color:var(--muted)}
+.thumbs img{width:100%;height:100%;object-fit:cover}
+
+.gantt{background:var(--surface);border:1px solid var(--border);border-radius:var(--r);overflow-x:auto;--lw:180px}
+.g-row{display:flex;border-bottom:1px solid var(--border);min-height:40px}
+.g-row:last-child{border-bottom:none}
+.g-label{width:var(--lw);flex-shrink:0;position:sticky;left:0;z-index:3;background:var(--surface);border-right:1px solid var(--border);
+  padding:5px 10px;text-align:left;font-size:12px;display:flex;flex-direction:column;justify-content:center;overflow:hidden}
+.g-label>span{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;display:block}
+.g-track{position:relative;flex:1}
+.g-month{position:absolute;top:0;bottom:0;border-left:1px solid var(--border);font-size:10px;color:var(--muted);padding-left:4px;white-space:nowrap}
+.g-head{min-height:30px} .g-head .g-month{line-height:30px}
+.g-today{position:absolute;top:0;bottom:0;width:1px;background:var(--urgent);opacity:.7;z-index:2}
+.g-bar{position:absolute;top:50%;height:16px;margin-top:-8px;border:1px solid var(--muted);border-radius:3px;background:var(--sunk);overflow:hidden}
+.g-bar i{display:block;height:100%;background:var(--muted);opacity:.55}
+.g-dot{position:absolute;top:50%;width:9px;height:9px;margin:-4.5px 0 0 -4.5px;border-radius:50%;background:var(--fg);z-index:1}
+.g-dot.done{background:var(--ok)} .g-dot.over{background:var(--urgent)}
+
+.overlay{position:fixed;inset:0;background:rgba(0,0,0,.6);display:flex;align-items:flex-end;justify-content:center;z-index:100;padding-top:env(safe-area-inset-top,0px)}
+.overlay.center{align-items:center;padding:16px;z-index:150}
+.modal{width:100%;max-width:640px;max-height:92vh;max-height:92dvh;overflow-y:auto;background:var(--surface);border:1px solid var(--border);
+  border-radius:6px 6px 0 0;padding:18px 16px calc(24px + env(safe-area-inset-bottom,0px))}
+.center .modal{border-radius:6px;max-width:420px;padding:20px}
+.modal h2{font-size:15px}
+.modal-head{display:flex;justify-content:space-between;align-items:center;margin-bottom:16px}
+.form{display:flex;flex-direction:column;gap:14px}
+.field>label,.field>.label{display:block;font-size:11px;letter-spacing:.08em;color:var(--muted);margin-bottom:5px}
+.field input,.field select,.field textarea{width:100%;background:var(--bg);border:1px solid var(--border);border-radius:var(--r);padding:9px 11px;font-size:14px;outline:none;min-height:42px}
+.field input:focus,.field select:focus,.field textarea:focus,.inline:focus{border-color:var(--muted)}
+.field textarea{resize:vertical;min-height:72px}
 .row-2{display:grid;grid-template-columns:1fr 1fr;gap:10px}
-.todo-list{display:flex;flex-direction:column;gap:6px;margin-top:6px}
-.todo-row{display:flex;gap:8px;align-items:center}
-.todo-row input[type="checkbox"]{accent-color:var(--fg);width:16px;height:16px;flex-shrink:0;cursor:pointer}
-.todo-text{flex:1;font-size:13px}
-.todo-text.done{text-decoration:line-through;color:var(--muted)}
-.todo-del{font-size:16px;color:var(--muted);line-height:1;padding:2px 4px}
-.todo-add-row{display:flex;gap:8px;margin-top:6px}
-.todo-add-row input{flex:1}
-.btn-sm{font-size:12px;padding:7px 14px;border-radius:var(--r);
-  border:1px solid var(--border);color:var(--muted);cursor:pointer;background:none;font-family:var(--ff)}
-.btn-sm:hover{background:var(--border)}
-.modal-actions{display:flex;gap:8px;margin-top:20px;flex-wrap:wrap}
-.btn-primary{flex:1;padding:11px;border-radius:var(--r);
-  background:var(--fg);color:var(--bg);font-weight:700;
-  font-size:13px;font-family:var(--ff);cursor:pointer;border:none}
-.btn-primary:hover{opacity:.85}
-.btn-danger{padding:11px 16px;border-radius:var(--r);
-  border:1px solid #c0392b22;color:var(--urgent);
-  font-size:13px;font-family:var(--ff);cursor:pointer;background:none}
-.btn-danger:hover{background:#c0392b18}
-.modal-info{font-size:11px;color:var(--muted);margin-top:8px;line-height:1.6}
+.err-text{color:var(--urgent);font-size:12px;min-height:1em}
+.actions{display:flex;gap:8px;justify-content:flex-end;flex-wrap:wrap}
 
-#toast{position:fixed;bottom:max(24px,env(safe-area-inset-bottom,24px));
-  left:50%;transform:translateX(-50%) translateY(12px);
-  background:var(--fg);color:var(--bg);font-size:13px;padding:9px 18px;
-  border-radius:20px;opacity:0;transition:opacity .2s,transform .2s;pointer-events:none;
-  white-space:nowrap;z-index:200}
-#toast.show{opacity:1;transform:translateX(-50%) translateY(0)}
+#toast{position:fixed;bottom:calc(20px + env(safe-area-inset-bottom,0px));left:50%;transform:translateX(-50%);background:var(--fg);color:var(--bg);
+  font-size:13px;padding:9px 16px;border-radius:var(--r);z-index:200;max-width:90vw;opacity:0;pointer-events:none;transition:opacity .2s}
+#toast.show{opacity:1}
+
+@media (max-width:560px){
+  .stats{grid-template-columns:repeat(2,1fr)}
+  .gantt{--lw:116px}
+  .sync{max-width:96px}
+  .logo{letter-spacing:.08em}
+}
 </style>
 </head>
 <body>
@@ -160,406 +167,908 @@ main{flex:1;overflow-y:auto;
 <header>
   <div class="logo"><strong>WHATIS</strong> DESIGN</div>
   <div class="hdr-r">
-    <span class="sync-status" id="sync-status"></span>
-    <button class="btn-icon" id="sync-btn" title="立即同步">↻</button>
-    <button class="btn-icon" id="theme-btn" title="切換主題">◑</button>
-    <button class="btn-add" id="new-btn">＋ 新增</button>
+    <span class="sync" id="sync-status" aria-live="polite"></span>
+    <button class="btn-icon" data-act="sync" title="立即同步" aria-label="立即同步">↻</button>
+    <button class="btn-icon" data-act="theme" title="切換主題" aria-label="切換主題">◑</button>
+    <button class="btn primary" data-act="new-project">＋ 新增</button>
   </div>
 </header>
-
-<div class="stats">
-  <div class="stat"><div class="stat-num" id="s-active">—</div><div class="stat-label">進行中</div></div>
-  <div class="stat"><div class="stat-num u" id="s-urgent">—</div><div class="stat-label">緊急期限</div></div>
-  <div class="stat"><div class="stat-num w" id="s-warn">—</div><div class="stat-label">即將到期</div></div>
-  <div class="stat"><div class="stat-num" id="s-total">—</div><div class="stat-label">案件總數</div></div>
-</div>
-
-<div class="filter-bar" id="filter-bar">
-  <button class="chip active" data-filter="all">全部</button>
-  <button class="chip" data-filter="進行中">進行中</button>
-  <button class="chip" data-filter="規劃中">規劃中</button>
-  <button class="chip" data-filter="暫停">暫停</button>
-  <button class="chip" data-filter="完成">完成</button>
-</div>
-
-<main><div id="card-list"></div></main>
-
-<div class="modal-bg" id="modal">
-  <div class="modal">
-    <div class="modal-header">
-      <span class="modal-title" id="modal-title">新增案件</span>
-      <button class="modal-close" id="modal-close">✕</button>
-    </div>
-    <div class="form-grid">
-      <div class="row-2">
-        <div class="field"><label>案號</label><input id="f-id" placeholder="WD_I_2601"></div>
-        <div class="field"><label>階段</label>
-          <select id="f-phase">
-            <option>規劃中</option><option>設計發展</option><option>施工圖</option>
-            <option>監造</option><option>完工</option><option>暫停</option>
-          </select>
-        </div>
-      </div>
-      <div class="field"><label>案名</label><input id="f-name" placeholder="山居案"></div>
-      <div class="row-2">
-        <div class="field"><label>負責人</label><input id="f-owner" placeholder="崑銓、安蒂"></div>
-        <div class="field"><label>下個期限</label><input id="f-due" type="date"></div>
-      </div>
-      <div class="field"><label>狀態</label>
-        <select id="f-status">
-          <option>進行中</option><option>規劃中</option><option>暫停</option><option>完成</option>
-        </select>
-      </div>
-      <div class="field">
-        <label>待辦事項 <span id="todo-src" style="font-size:10px;text-transform:none;letter-spacing:0"></span></label>
-        <div class="todo-list" id="todo-list"></div>
-        <div class="todo-add-row">
-          <input id="todo-input" placeholder="新增待辦…" style="font-size:13px">
-          <button class="btn-sm" id="todo-add-btn" type="button">新增</button>
-        </div>
-      </div>
-    </div>
-    <div class="modal-actions">
-      <button class="btn-primary" id="modal-save" type="button">儲存並同步</button>
-      <button class="btn-danger" id="modal-delete" hidden type="button">刪除</button>
-    </div>
-    <div class="modal-info" id="modal-info"></div>
-  </div>
-</div>
-
-<div id="toast"></div>
+<div id="banner" hidden></div>
+<main><div class="wrap" id="app"></div></main>
+<div class="overlay" id="modal" hidden></div>
+<div class="overlay center" id="dlg" hidden></div>
+<div id="toast" role="status"></div>
 
 <script>
-const GAS_URL   = 'https://script.google.com/macros/s/AKfycbwsiomxJ5rB8dVRciy8OGmU6b0R6dunX8mnXWDwgzhVgwytTu6mOu6DbeBVYC7CRc2tTw/exec';
-const SHEET_ID  = '1uE6tCpR6dOPoWxgdP8yw1mHc58V2nMANRI7pEMzujAg';
-const CACHE_KEY = 'wd_kanban_cache_v2';
+// ═══ 常數 ═══════════════════════════════════════════════════
+const GAS_URL  = 'https://script.google.com/macros/s/AKfycbwsiomxJ5rB8dVRciy8OGmU6b0R6dunX8mnXWDwgzhVgwytTu6mOu6DbeBVYC7CRc2tTw/exec';
+const SHEET_ID = '1uE6tCpR6dOPoWxgdP8yw1mHc58V2nMANRI7pEMzujAg';
+const CACHE_KEY = 'wd_kanban_cache_v3';
 const THEME_KEY = 'wd_theme';
+const SYNC_MS = 120000;
+const GAS_TIMEOUT_MS = 90000;           // GAS 冷啟動可能達 30–40 秒
 
-let cases = [], rawProjects = [], rawTasks = [];
-let filter = 'all', editingId = null, modalTodos = [], editingProjectId = null;
+const SHEETS = ['Projects','Tasks','Members'];
+const PROJECT_COLS = ['id','name','type','status','client','start','end','members','archived','clientDetail','milestones','template'];
+const TASK_COLS = ['id','projectId','name','owners','due','done','note','category','subtasks','updatedAt','images'];
+const REQUIRED = {
+  Projects: PROJECT_COLS.slice(0,11),
+  Tasks: TASK_COLS.slice(0,10),
+  Members: ['name','active'],
+};
+const STATUS_LIST = ['規劃中','進行中','暫停','完成'];
+const TYPE_LIST = ['室內','建築'];
+const CATEGORIES = ['設計','工程','行政'];
+const defaultMilestones = () => ({
+  design: ['簽約','初步設計完成','細部設計完成','總體設計完成'].map((label,i)=>({id:i+1,label,done:false})),
+  construction: ['簽約','基礎工程進場','結構工程進場','細部工程進場','完工'].map((label,i)=>({id:i+1,label,done:false})),
+});
 
-function loadCache() {
+// ═══ 小工具 ═════════════════════════════════════════════════
+const $ = s => document.querySelector(s);
+const esc = v => String(v ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const clone = v => JSON.parse(JSON.stringify(v));
+const pad2 = n => String(n).padStart(2,'0');
+const todayStr = () => { const d = new Date(); return `${d.getFullYear()}-${pad2(d.getMonth()+1)}-${pad2(d.getDate())}`; };
+function normDate(v){
+  const m = String(v ?? '').trim().match(/^(\d{4})[-\/](\d{1,2})[-\/](\d{1,2})/);
+  return m ? `${m[1]}-${pad2(m[2])}-${pad2(m[3])}` : '';
+}
+const dayNum = s => { const d = normDate(s); return d ? Date.parse(d+'T00:00:00Z')/86400000 : NaN; };
+const daysFromToday = s => dayNum(s) - dayNum(todayStr());
+const fmtDate = s => normDate(s) ? normDate(s).replace(/-/g,'/') : (s || '—');
+const isTrue = v => v === true || String(v ?? '').trim().toUpperCase() === 'TRUE';
+const normId = v => { const s = String(v ?? '').trim(); return /^\d{1,3}(,\d{3})+$/.test(s) ? s.replace(/,/g,'') : s; };
+const splitList = v => String(v ?? '').split(',').map(s=>s.trim()).filter(Boolean);
+const isPayment = n => String(n ?? '').includes('請款');
+let lastId = 0;
+const newId = () => (lastId = Math.max(Date.now(), lastId + 1));
+const safeUrl = u => /^https:\/\//i.test(String(u ?? '')) ? String(u) : '';
+
+// 回傳 {ok, value}：JSON 壞掉時 ok=false，寫入端必須中止，避免用空值覆蓋原資料
+function readArray(raw){
+  if (!String(raw ?? '').trim()) return {ok:true, value:[]};
+  try { const p = JSON.parse(raw); return Array.isArray(p) ? {ok:true, value:p} : {ok:false, value:[]}; }
+  catch(e) { return {ok:false, value:[]}; }
+}
+function readMilestones(raw){
+  const d = defaultMilestones();
+  if (!String(raw ?? '').trim()) return {ok:true, value:d};
   try {
-    const d = JSON.parse(localStorage.getItem(CACHE_KEY));
-    if (d && d.cases) { cases = d.cases; rawProjects = d.rawProjects||[]; rawTasks = d.rawTasks||[]; }
-  } catch(e) {}
-}
-function saveCache() {
-  try { localStorage.setItem(CACHE_KEY, JSON.stringify({cases, rawProjects, rawTasks, ts: Date.now()})); } catch(e) {}
+    const p = JSON.parse(raw);
+    if (!p || typeof p !== 'object' || Array.isArray(p)) return {ok:false, value:{design:[],construction:[]}};
+    if (!Object.keys(p).length) return {ok:true, value:d};
+    if ((p.design && !Array.isArray(p.design)) || (p.construction && !Array.isArray(p.construction)))
+      return {ok:false, value:{design:[],construction:[]}};
+    return {ok:true, value:{...p, design:p.design||[], construction:p.construction||[]}};
+  } catch(e) { return {ok:false, value:{design:[],construction:[]}}; }
 }
 
+// ═══ 表格列操作 ═════════════════════════════════════════════
+function colIndex(header, name){
+  let i = header.indexOf(name);
+  if (i < 0 && name === 'owners') i = header.indexOf('owner'); // 相容舊格式
+  return i;
+}
+const getCell = (rows, r, name) => { const i = colIndex(rows[0], name); return i >= 0 ? String(r[i] ?? '') : ''; };
+function setCell(rows, r, name, value){
+  const i = colIndex(rows[0], name);
+  if (i < 0) throw new OpError(`試算表缺少欄位「${name}」`);
+  r[i] = value;
+}
+const findRow = (rows, id) => {
+  const i = colIndex(rows[0], 'id');
+  return rows.findIndex((r,n) => n > 0 && normId(r[i]) === normId(id));
+};
+const makeRow = (header, obj) => header.map(h => obj[h] ?? (h === 'owner' ? obj.owners : '') ?? '');
+const dataCount = rows => rows ? rows.slice(1).filter(r => String(r[0] ?? '').trim()).length : 0;
+
+// ═══ 讀取 / 寫入 API ════════════════════════════════════════
 // RFC 4180 CSV 解析（支援欄位內換行）
-function parseCSV(text) {
-  const rows = [];
-  let cells = [], cur = '', inQ = false;
-  for (let i = 0; i < text.length; i++) {
+function parseCSV(text){
+  const rows = []; let cells = [], cur = '', q = false;
+  for (let i = 0; i < text.length; i++){
     const ch = text[i], next = text[i+1];
-    if (inQ) {
-      if (ch === '"' && next === '"') { cur += '"'; i++; }
-      else if (ch === '"') { inQ = false; }
-      else { cur += ch; }
-    } else {
-      if (ch === '"') { inQ = true; }
-      else if (ch === ',') { cells.push(cur); cur = ''; }
-      else if (ch === '\r' && next === '\n') { cells.push(cur); rows.push(cells); cells = []; cur = ''; i++; }
-      else if (ch === '\n') { cells.push(cur); rows.push(cells); cells = []; cur = ''; }
-      else { cur += ch; }
-    }
+    if (q){
+      if (ch === '"' && next === '"'){ cur += '"'; i++; }
+      else if (ch === '"') q = false;
+      else cur += ch;
+    } else if (ch === '"') q = true;
+    else if (ch === ','){ cells.push(cur); cur = ''; }
+    else if (ch === '\n' || (ch === '\r' && next === '\n')){
+      if (ch === '\r') i++;
+      cells.push(cur); rows.push(cells); cells = []; cur = '';
+    } else cur += ch;
   }
-  if (cur || cells.length) { cells.push(cur); rows.push(cells); }
+  if (cur || cells.length){ cells.push(cur); rows.push(cells); }
   return rows.filter(r => r.some(c => c.trim()));
 }
+function validSheet(name, rows){
+  return Array.isArray(rows) && Array.isArray(rows[0]) && REQUIRED[name].every(c => colIndex(rows[0], c) >= 0);
+}
+async function fetchWithTimeout(url, opts, ms){
+  const ac = new AbortController(), t = setTimeout(()=>ac.abort(), ms);
+  try {
+    const r = await fetch(url, {...opts, signal: ac.signal});
+    if (!r.ok) throw new Error(`HTTP ${r.status}`);
+    return await r.text();
+  } catch(e) {
+    throw e.name === 'AbortError' ? new Error('連線逾時') : e;
+  } finally { clearTimeout(t); }
+}
+// 畫面顯示用：gviz CSV
+async function gvizGet(sheet){
+  const url = `https://docs.google.com/spreadsheets/d/${SHEET_ID}/gviz/tq?tqx=out:csv&headers=1&sheet=${encodeURIComponent(sheet)}&_=${Date.now()}`;
+  const rows = parseCSV(await fetchWithTimeout(url, {cache:'no-store'}, 30000));
+  if (!validSheet(sheet, rows)) throw new Error(`${sheet} 欄位格式不符`); // gviz 找不到分頁時會回傳第一個分頁
+  return rows;
+}
+// 寫入前基準：GAS 回傳原始顯示值。gviz 會依欄位推斷型別、可能漏值，不可拿來回寫
+async function gasGet(sheet){
+  const text = await fetchWithTimeout(`${GAS_URL}?sheet=${encodeURIComponent(sheet)}&_=${Date.now()}`, {cache:'no-store'}, GAS_TIMEOUT_MS);
+  let rows; try { rows = JSON.parse(text); } catch(e) { throw new Error('GAS 回傳格式錯誤'); }
+  if (!validSheet(sheet, rows)) throw new Error(`${sheet} 讀取結果欄位不符，已中止寫入`);
+  const w = rows[0].length;
+  return rows.map(r => Array.from({length:w}, (_,i) => r[i] ?? ''));
+}
+async function gasPost(body){
+  const text = await fetchWithTimeout(GAS_URL, {method:'POST', headers:{'Content-Type':'text/plain'}, body:JSON.stringify(body)}, GAS_TIMEOUT_MS);
+  let res; try { res = JSON.parse(text); } catch(e) { throw new Error('GAS 寫入回應格式錯誤'); }
+  if (res && (res.success === false || res.error)) throw new Error(String(res.error || 'GAS 寫入失敗'));
+  return res;
+}
 
-async function gasGet(sheet) {
-  const url = `https://docs.google.com/spreadsheets/d/${SHEET_ID}/gviz/tq?tqx=out:csv&sheet=${encodeURIComponent(sheet)}`;
-  const r = await fetch(url);
-  if (!r.ok) throw new Error(`GET ${sheet} ${r.status}`);
-  return parseCSV(await r.text());
+// ═══ 狀態 ═══════════════════════════════════════════════════
+const base = {Projects:null, Tasks:null, Members:null}; // 最後一次確認的表格
+const lastWrite = {};
+let queue = [];          // 尚未寫入的變更
+let writing = false, blocked = '', syncing = false;
+const ui = {view:'overview', pid:null, tab:'list', dtab:'tasks', filter:'all', cat:'全部',
+  collapsed:new Set(), open:new Set(), showArchived:false, ms:null, drafts:{}, renaming:null};
+
+function loadCache(){
+  try {
+    const c = JSON.parse(localStorage.getItem(CACHE_KEY));
+    SHEETS.forEach(s => { if (c && validSheet(s, c[s])) base[s] = c[s]; });
+  } catch(e) {}
 }
-async function gasPost(body) {
-  const r = await fetch(GAS_URL, { method:'POST', headers:{'Content-Type':'text/plain'}, body: JSON.stringify(body) });
-  if (!r.ok) throw new Error('POST failed');
-  return r.json();
+function saveCache(){ try { localStorage.setItem(CACHE_KEY, JSON.stringify(base)); } catch(e) {} }
+
+// 畫面資料 = 已確認表格 + 尚未寫入的變更
+function viewRows(sheet){
+  if (!base[sheet]) return null;
+  let rows = clone(base[sheet]);
+  for (const op of queue){
+    if (op.sheet !== sheet) continue;
+    try { const t = clone(rows); op.apply(t, {preview:true, force:true, now:op.createdAt}); rows = t; } catch(e) {}
+  }
+  return rows;
+}
+function model(){
+  const pRows = viewRows('Projects'), tRows = viewRows('Tasks'), mRows = viewRows('Members');
+  const tasks = !tRows ? [] : tRows.slice(1).filter(r=>String(r[0]??'').trim()).map(r => {
+    const g = n => getCell(tRows, r, n), subs = readArray(g('subtasks')), imgs = readArray(g('images'));
+    return {id:normId(g('id')), pid:g('projectId'), name:g('name'), owners:splitList(g('owners')),
+      due:normDate(g('due')), done:isTrue(g('done')), note:g('note'), category:g('category')||'設計',
+      subtasks:subs.value.filter(Boolean), subBroken:!subs.ok, images:imgs.value.filter(Boolean), updatedAt:g('updatedAt')};
+  });
+  const projects = !pRows ? [] : pRows.slice(1).filter(r=>String(r[0]??'').trim()).map(r => {
+    const g = n => getCell(pRows, r, n), ms = readMilestones(g('milestones'));
+    return {id:g('id'), name:g('name'), type:g('type')||'室內', status:g('status')||'規劃中', client:g('client'),
+      clientDetail:g('clientDetail'), start:normDate(g('start')), end:normDate(g('end')), members:splitList(g('members')),
+      archived:isTrue(g('archived')), milestones:ms.value, msBroken:!ms.ok, tasks:tasks.filter(t=>t.pid===g('id'))};
+  });
+  const members = !mRows ? [] : mRows.slice(1).filter(r=>r[0] && isTrue(getCell(mRows,r,'active'))).map(r=>getCell(mRows,r,'name'));
+  return {projects, members};
 }
 
-function rowsToMap(rows) {
-  if (!rows || rows.length < 2) return { headers:[], data:[] };
-  return { headers: rows[0], data: rows.slice(1) };
+// ═══ 同步 ═══════════════════════════════════════════════════
+async function sync(manual){
+  if (syncing) return;
+  syncing = true; renderStatus();
+  const started = Date.now();
+  const results = await Promise.allSettled(SHEETS.map(gvizGet));
+  const failed = [];
+  results.forEach((res,i) => {
+    const s = SHEETS[i];
+    if (res.status !== 'fulfilled'){ failed.push(s); return; }
+    if (started - (lastWrite[s]||0) < 20000) return;              // gviz 可能尚未反映剛寫入的內容
+    if (dataCount(base[s]) > 1 && dataCount(res.value) === 0){ failed.push(s); return; } // 可能讀到寫入中的空表
+    base[s] = res.value;
+  });
+  saveCache();
+  syncing = false;
+  syncError = failed.length ? `${failed.join('、')} 同步失敗` : '';
+  if (manual) toast(failed.length ? '部分資料同步失敗，保留快取內容' : '資料已更新');
+  renderSoft(); renderStatus();
 }
-function col(headers, row, name) {
-  const i = headers.indexOf(name);
-  return i >= 0 ? (row[i]||'') : '';
+let syncError = '';
+
+// ═══ 寫入佇列 ═══════════════════════════════════════════════
+class OpError extends Error {}
+class ConflictError extends Error {}
+
+function enqueue(op){
+  if (!base[op.sheet]){ toast('資料尚未載入完成，請稍候再試'); sync(false); return false; }
+  op.createdAt = new Date().toISOString();
+  try { op.apply(clone(viewRows(op.sheet)), {preview:true, force:true, now:op.createdAt}); }
+  catch(e) { toast(e.message); return false; }
+  queue.push(op);
+  render(); renderStatus(); pump();
+  return true;
+}
+async function pump(){
+  if (writing || blocked || !queue.length) return;
+  writing = true; renderStatus();
+  const sheet = queue[0].sheet, batch = [];
+  for (const op of queue){ if (op.sheet !== sheet) break; batch.push(op); }
+  try {
+    let rows = await gasGet(sheet);
+    const known = dataCount(base[sheet]), fresh = dataCount(rows);
+    if ((known > 1 && fresh === 0) || (known >= 6 && fresh < known/2))
+      throw new Error(`${sheet} 筆數異常（${known} → ${fresh}），已中止寫入。請同步確認後重試`);
+    const latest = rows;                 // 未套用任何變更的最新表格
+    const applied = [];
+    let conflict = null;
+    for (const op of batch){
+      try {
+        const trial = clone(rows);
+        op.apply(trial, {preview:false, force:!!op.force, now:new Date().toISOString()});
+        rows = trial; applied.push(op);
+      } catch(e) {
+        if (e instanceof ConflictError){ conflict = {op, message:e.message}; break; }
+        queue = queue.filter(o => o !== op);
+        ask({title:'變更未儲存', body:`「${op.label}」：${e.message}`, ok:'知道了', cancel:null});
+      }
+    }
+    if (conflict){
+      // 先不寫入；使用者決定後重新讀取最新資料再套用
+      const overwrite = await ask({title:'資料衝突', body:`「${conflict.op.label}」\n${conflict.message}`,
+        ok:'以我的版本覆蓋', cancel:'保留對方版本'});
+      if (overwrite) conflict.op.force = true;
+      else { queue = queue.filter(o => o !== conflict.op); base[sheet] = latest; saveCache(); }
+    } else if (applied.length){
+      await gasPost({sheet, values:rows});
+      base[sheet] = rows; lastWrite[sheet] = Date.now(); saveCache();
+      queue = queue.filter(o => !applied.includes(o));
+      if (!queue.length) flashSaved();
+    }
+  } catch(e) {
+    console.error(e); blocked = e.message || '寫入失敗';
+  } finally {
+    writing = false; renderSoft(); renderStatus();
+    if (!blocked) pump();
+  }
 }
 
-function parseProjects(rows) {
-  const {headers, data} = rowsToMap(rows);
-  return data
-    .filter(r => col(headers,r,'archived') !== 'TRUE')
-    .map(r => ({
-      id: col(headers,r,'id'), name: col(headers,r,'name'),
-      type: col(headers,r,'type'), status: col(headers,r,'status'),
-      end: col(headers,r,'end'), members: col(headers,r,'members'),
-      milestones: col(headers,r,'milestones'),
-    }));
+// ═══ 變更定義（皆以 id 定位，只改目標列的目標欄位）═══════════
+function mustRow(rows, id, what){
+  const i = findRow(rows, id);
+  if (i < 0) throw new OpError(`找不到${what}，可能已被他人刪除`);
+  return rows[i];
 }
-function parseTasks(rows) {
-  const {headers, data} = rowsToMap(rows);
-  return data.map(r => ({
-    id: col(headers,r,'id'), projectId: col(headers,r,'projectId'),
-    name: col(headers,r,'name'),
-    owners: col(headers,r,'owners')||col(headers,r,'owner')||'',
-    due: col(headers,r,'due'), done: col(headers,r,'done')==='TRUE',
-    note: col(headers,r,'note'), updatedAt: col(headers,r,'updatedAt'),
+const FIELD_LABEL = {name:'名稱',type:'類型',status:'狀態',client:'業主',clientDetail:'業主細部資訊',start:'開始日期',end:'預計完成',
+  members:'負責人員',owners:'負責人',due:'期限',note:'備註',category:'類別'};
+function normField(k, v){
+  if (k === 'start' || k === 'end' || k === 'due') return normDate(v) || String(v ?? '').trim();
+  if (k === 'members' || k === 'owners') return splitList(v).sort().join(',');
+  return String(v ?? '').replace(/\r\n/g,'\n').trim();
+}
+// 三方比對：對方改過、我也改、且結果不同 → 衝突
+function patchFields(rows, row, before, changes, ctx){
+  const clash = [];
+  for (const k in changes){
+    const now = normField(k, getCell(rows,row,k)), mine = normField(k, changes[k]);
+    if (now !== normField(k, before[k]) && now !== mine)
+      clash.push(`${FIELD_LABEL[k]||k}　對方：${now||'（空白）'}　你：${mine||'（空白）'}`);
+  }
+  if (clash.length && !ctx.force) throw new ConflictError(`其他人已修改相同欄位：\n${clash.join('\n')}`);
+  for (const k in changes)
+    if (normField(k, getCell(rows,row,k)) !== normField(k, changes[k])) setCell(rows, row, k, changes[k]);
+}
+const op = (sheet, label, apply) => ({sheet, label, apply});
+
+const opAddProject = p => op('Projects', `新增案件 ${p.id}`, rows => {
+  const i = findRow(rows, p.id);
+  if (i >= 0){
+    if (getCell(rows,rows[i],'name') === p.name) return;          // 重試時避免重複新增
+    throw new OpError(`案號 ${p.id} 已被使用，請改用其他案號重新建立`);
+  }
+  rows.push(makeRow(rows[0], p));
+});
+const opEditProject = (id, before, changes) => op('Projects', `編輯案件 ${id}`, (rows, ctx) =>
+  patchFields(rows, mustRow(rows,id,'案件'), before, changes, ctx));
+const opSetProject = (id, label, fields) => op('Projects', `${label} ${id}`, rows => {
+  const r = mustRow(rows,id,'案件');
+  for (const k in fields) setCell(rows, r, k, fields[k]);
+});
+function withMilestones(rows, pid, fn){
+  const r = mustRow(rows,pid,'案件'), ms = readMilestones(getCell(rows,r,'milestones'));
+  if (!ms.ok) throw new OpError('里程碑資料格式異常，為避免覆蓋已中止');
+  const next = fn(ms.value);
+  if (next) setCell(rows, r, 'milestones', JSON.stringify(next));
+}
+const opToggleMilestone = (pid, type, mid, done) => op('Projects', `里程碑 ${pid}`, rows =>
+  withMilestones(rows, pid, ms => {
+    const m = ms[type].find(x => String(x.id) === String(mid));
+    if (!m) throw new OpError('找不到里程碑，可能已被他人修改');
+    m.done = done; return ms;
   }));
+const msKey = m => JSON.stringify(['design','construction'].map(t => (m[t]||[]).map(x=>[String(x.id),x.label,!!x.done])));
+const opSaveMilestones = (pid, before, next) => op('Projects', `編輯里程碑 ${pid}`, (rows, ctx) =>
+  withMilestones(rows, pid, ms => {
+    if (!ctx.force && msKey(ms) !== msKey(before) && msKey(ms) !== msKey(next))
+      throw new ConflictError('其他人在你編輯期間修改了這個案件的里程碑。');
+    return {...ms, design:next.design, construction:next.construction};
+  }));
+const opAddTask = t => op('Tasks', `新增任務 ${t.name}`, rows => {
+  if (findRow(rows, t.id) < 0) rows.push(makeRow(rows[0], t));
+});
+const opTaskDone = (id, name, done) => op('Tasks', `${done?'完成':'取消完成'} ${name}`, (rows, ctx) => {
+  const r = mustRow(rows,id,'任務');
+  setCell(rows, r, 'done', done ? 'TRUE' : 'FALSE'); setCell(rows, r, 'updatedAt', ctx.now);
+});
+const opEditTask = (id, before, changes) => op('Tasks', `編輯任務 ${before.name}`, (rows, ctx) => {
+  const r = mustRow(rows,id,'任務');
+  patchFields(rows, r, before, changes, ctx); setCell(rows, r, 'updatedAt', ctx.now);
+});
+const opDeleteTask = (id, name, seenAt) => op('Tasks', `刪除任務 ${name}`, (rows, ctx) => {
+  const i = findRow(rows, id);
+  if (i < 0) return;
+  if (!ctx.force && getCell(rows,rows[i],'updatedAt') !== seenAt) throw new ConflictError('其他人剛修改過這個任務，仍要刪除嗎？');
+  rows.splice(i,1);
+});
+const opSubtasks = (tid, label, fn) => op('Tasks', label, (rows, ctx) => {
+  const r = mustRow(rows,tid,'任務'), subs = readArray(getCell(rows,r,'subtasks'));
+  if (!subs.ok) throw new OpError('子任務資料格式異常，為避免覆蓋已中止');
+  const next = fn(subs.value, ctx);
+  setCell(rows, r, 'subtasks', JSON.stringify(next)); setCell(rows, r, 'updatedAt', ctx.now);
+});
+const mustSub = (list, sid) => {
+  const s = list.find(x => String(x.id) === String(sid));
+  if (!s) throw new OpError('找不到子任務，可能已被他人刪除');
+  return s;
+};
+
+// ═══ 衍生資料 ═══════════════════════════════════════════════
+const pct = ts => ts.length ? Math.round(ts.filter(t=>t.done).length / ts.length * 100) : 0;
+const isOverdue = t => !t.done && t.due && t.due < todayStr();
+const nextDue = p => p.tasks.filter(t=>!t.done && t.due).map(t=>t.due).sort()[0] || p.end || '';
+function urgency(p){
+  if (p.status === '完成') return '';
+  const d = daysFromToday(nextDue(p));
+  return Number.isNaN(d) ? '' : d <= 3 ? 'urgent' : d <= 7 ? 'warn' : '';
 }
-function mapStatus(s) {
-  return {'進行中':'進行中','規劃中':'規劃中','暫停':'暫停','完成':'完成',
-          'active':'進行中','planning':'規劃中','paused':'暫停','done':'完成'}[s] || s || '進行中';
+function dueText(d){
+  if (!d) return '';
+  const n = daysFromToday(d);
+  return n < 0 ? `逾期 ${-n} 天` : n === 0 ? '今天到期' : n === 1 ? '明天到期' : `剩 ${n} 天`;
 }
 
-function buildCases(projects, tasks) {
-  return projects.map(p => {
-    const ptasks = tasks.filter(t => t.projectId === p.id);
-    const pending = ptasks.filter(t => !t.done);
-    const done    = ptasks.filter(t =>  t.done);
-    let milestones = [];
-    try {
-      const ms = JSON.parse(p.milestones || '{}');
-      milestones = [...(ms.design||[]), ...(ms.construction||[])].map(m => ({text:m.label, done:!!m.done, taskId:null}));
-    } catch(e) {}
-    const todos = ptasks.length > 0
-      ? [...pending.map(t=>({text:t.name+(t.due?`（${t.due}）`:''), done:false, taskId:t.id})),
-         ...done.map(t=>({text:t.name, done:true, taskId:t.id}))]
-      : milestones;
-    const nextDue = pending.map(t=>t.due).filter(Boolean).sort()[0] || p.end || '';
-    const typeMap = {architecture:'建築', interior:'室內', 'A+B':'A+B'};
-    return {
-      id: p.id, name: p.name,
-      phase: typeMap[p.type] || p.type || '—',
-      owner: p.members, due: nextDue,
-      status: mapStatus(p.status), todos,
-    };
+// ═══ 畫面 ═══════════════════════════════════════════════════
+const tabs = (list, cur, act) => `<div class="tabs">${list.map(([k,l])=>`<button class="tab ${k===cur?'on':''}" data-act="${act}" data-k="${k}">${l}</button>`).join('')}</div>`;
+const chips = (list, cur, act) => `<div class="chips">${list.map(([k,l])=>`<button class="chip ${k===cur?'on':''}" data-act="${act}" data-k="${esc(k)}">${esc(l)}</button>`).join('')}</div>`;
+const progress = ts => `<div class="bar"><i class="${pct(ts)===100?'full':''}" style="width:${pct(ts)}%"></i></div><span class="xs muted">${pct(ts)}%</span>`;
+
+function cardHTML(p){
+  const ug = urgency(p), nd = nextDue(p);
+  const pending = p.tasks.filter(t=>!t.done).sort((a,b)=>(a.due||'9999').localeCompare(b.due||'9999'));
+  const over = p.tasks.filter(isOverdue).length;
+  return `<button class="card ${ug}" data-act="open-project" data-id="${esc(p.id)}">
+    <div class="row between"><div class="grow"><div class="xs muted">${esc(p.id)}</div><div class="name">${esc(p.name)}</div></div>
+      <span class="pill">${esc(p.type)}</span><span class="pill">${esc(p.status)}</span></div>
+    <div class="row">${progress(p.tasks)}</div>
+    <div class="row small muted"><span class="grow">${esc(p.members.join('、')||'未指派')}</span>
+      ${over?`<span class="t-urgent">逾期任務 ${over}</span>`:''}
+      ${nd?`<span class="${ug?'t-'+ug:''}">${fmtDate(nd)}${p.status!=='完成'?`・${dueText(nd)}`:''}</span>`:''}</div>
+    ${pending.length?`<div class="small muted">• ${esc(pending[0].name)}${pending.length>1?`　另 ${pending.length-1} 項`:''}</div>`
+      : p.tasks.length?'<div class="small t-ok">任務全部完成</div>':''}
+  </button>`;
+}
+
+function overviewHTML(m){
+  const active = m.projects.filter(p=>!p.archived), archived = m.projects.filter(p=>p.archived);
+  const all = active.flatMap(p=>p.tasks);
+  const over = all.filter(isOverdue).length, pay = all.filter(t=>isPayment(t.name)&&!t.done).length;
+  const shown = ui.filter === 'all' ? active : active.filter(p=>p.status===ui.filter);
+  let body;
+  if (!shown.length) body = `<div class="empty">${base.Projects ? '此分類無案件' : syncError ? '無法載入資料，請按 ↻ 重試' : '載入中…'}</div>`;
+  else if (ui.tab === 'gantt') body = ganttHTML(shown.map(p => ({
+    label:p.name, sub:p.id, start:p.start, end:p.end, pct:pct(p.tasks), pid:p.id,
+    dots:p.tasks.filter(t=>t.due).map(t=>({date:t.due, done:t.done, over:isOverdue(t), title:`${t.name}（${fmtDate(t.due)}）`}))})));
+  else body = `<div class="list">${shown.map(cardHTML).join('')}</div>`;
+  const ready = !!base.Tasks;
+  return `<div class="stats">
+      <div class="stat"><b>${base.Projects?active.filter(p=>p.status==='進行中').length:'—'}</b><small>進行中案件</small></div>
+      <div class="stat"><b>${ready?`${all.filter(t=>t.done).length}/${all.length}`:'—'}</b><small>任務完成</small></div>
+      <button class="stat ${over?'u':''}" data-act="stat" data-k="overdue"><b>${ready?over:'—'}</b><small>逾期任務 ›</small></button>
+      <button class="stat ${pay?'w':''}" data-act="stat" data-k="payment"><b>${ready?pay:'—'}</b><small>待請款 ›</small></button>
+    </div>
+    ${tabs([['list','清單'],['gantt','甘特圖']], ui.tab, 'tab')}
+    ${chips([['all','全部'],...STATUS_LIST.map(s=>[s,s])], ui.filter, 'filter')}
+    ${body}
+    ${archived.length?`<button class="group-head" data-act="toggle-archived">${ui.showArchived?'▾':'▸'} 封存案件（${archived.length}）</button>
+      ${ui.showArchived?`<div class="list">${archived.map(p=>`<div class="panel"><div class="row">
+        <button class="grow group-head" data-act="open-project" data-id="${esc(p.id)}">${esc(p.id)}　${esc(p.name)}</button>
+        <button class="btn" data-act="restore" data-id="${esc(p.id)}">恢復</button></div></div>`).join('')}</div>`:''}`:''}`;
+}
+
+function milestonesHTML(p){
+  const editing = ui.ms && ui.ms.pid === p.id;
+  const data = editing ? ui.ms.draft : p.milestones;
+  if (p.msBroken) return `<section class="panel"><div class="xs muted">專案里程碑</div><div class="t-urgent small">里程碑資料格式異常，請至試算表檢查（此處不會覆寫）</div></section>`;
+  return `<section class="panel">
+    <div class="row between"><span class="xs muted">專案里程碑</span><span class="row">
+      ${editing?`<button class="btn" data-act="ms-cancel">取消</button><button class="btn primary" data-act="ms-save">儲存</button>`
+        :`<button class="btn" data-act="ms-edit">編輯</button>`}</span></div>
+    ${[['design','設計階段'],['construction','工程階段']].map(([type,label])=>{
+      const list = data[type]||[];
+      return `<div><div class="small muted" style="margin-bottom:6px">${label}　${list.filter(x=>x.done).length}/${list.length}</div><div class="ms-list">
+      ${list.map(x=>`<label class="ms ${x.done?'done':''}">
+        <input type="checkbox" data-change="ms-toggle" data-type="${type}" data-id="${esc(x.id)}" ${x.done?'checked':''}>
+        ${editing?`<input type="text" data-input="ms-label" data-type="${type}" data-id="${esc(x.id)}" data-focus="ms-${type}-${esc(x.id)}" value="${esc(x.label)}">
+          <button class="x" type="button" data-act="ms-remove" data-type="${type}" data-id="${esc(x.id)}" aria-label="移除">×</button>`
+          :`<span class="ms-label">${esc(x.label)}</span>`}</label>`).join('')}
+      ${editing?`<button class="btn" data-act="ms-add" data-type="${type}">＋</button>`:''}</div></div>`;
+    }).join('')}
+  </section>`;
+}
+
+function taskHTML(t){
+  const open = ui.open.has(t.id), subDone = t.subtasks.filter(s=>s.done).length;
+  const imgs = list => (list||[]).length ? `<div class="thumbs">${list.map(i=>{
+    const v = safeUrl(i.viewUrl), th = safeUrl(i.thumbUrl);
+    return v ? `<a href="${esc(v)}" target="_blank" rel="noopener">${th?`<img src="${esc(th)}" alt="${esc(i.fileName||'圖片')}" loading="lazy">`:'圖片'}</a>` : '';
+  }).join('')}</div>` : '';
+  const subs = [...t.subtasks.filter(s=>!s.done), ...t.subtasks.filter(s=>s.done)];
+  return `<div class="task ${t.done?'done':''} ${isPayment(t.name)&&!t.done?'pay':''}">
+    <div class="task-main">
+      <input type="checkbox" data-change="task-done" data-id="${esc(t.id)}" ${t.done?'checked':''} aria-label="完成任務">
+      <button class="task-body" data-act="task-open" data-id="${esc(t.id)}" aria-expanded="${open}">
+        <div class="row between"><span class="task-name grow">${esc(t.name)}</span>
+          ${isPayment(t.name)?'<span class="pill pay">請款</span>':''}<span class="muted">${open?'▾':'▸'}</span></div>
+        <div class="row small muted"><span>${esc(t.owners.join('、')||'未指派')}</span>
+          ${t.due?`<span class="${isOverdue(t)?'t-urgent':''}">${fmtDate(t.due)}${isOverdue(t)?`・${dueText(t.due)}`:''}</span>`:''}
+          ${t.subtasks.length?`<span>子任務 ${subDone}/${t.subtasks.length}</span>`:''}
+          ${t.images.length?`<span>圖片 ${t.images.length}</span>`:''}</div>
+      </button>
+    </div>
+    ${open?`<div class="task-more">
+      ${t.note?`<div class="note">${esc(t.note)}</div>`:''}
+      ${imgs(t.images)}
+      ${t.subBroken?'<div class="small t-urgent">子任務資料格式異常，請至試算表檢查（此處不會覆寫）</div>':`
+        ${subs.map(s=>{
+          const key = `${t.id}:${s.id}`;
+          return `<div class="sub ${s.done?'done':''}">
+            <input type="checkbox" data-change="sub-done" data-id="${esc(t.id)}" data-sid="${esc(s.id)}" ${s.done?'checked':''} aria-label="完成子任務">
+            ${ui.renaming===key
+              ?`<input class="inline" data-input="draft" data-key="ren:${esc(key)}" data-focus="ren:${esc(key)}" data-enter="sub-rename-save" data-id="${esc(t.id)}" data-sid="${esc(s.id)}" value="${esc(ui.drafts['ren:'+key] ?? s.name)}">
+                <button class="btn" data-act="sub-rename-save" data-id="${esc(t.id)}" data-sid="${esc(s.id)}">儲存</button>
+                <button class="x" data-act="sub-rename-cancel" aria-label="取消">×</button>`
+              :`<span class="sub-name">${esc(s.name)}</span>
+                <button class="x" data-act="sub-rename" data-id="${esc(t.id)}" data-sid="${esc(s.id)}" aria-label="改名">✎</button>
+                <button class="x" data-act="sub-del" data-id="${esc(t.id)}" data-sid="${esc(s.id)}" aria-label="刪除子任務">×</button>`}
+          </div>${imgs(s.images)}`;
+        }).join('')}
+        <div class="row">
+          <input class="inline" placeholder="新增子任務…" data-input="draft" data-key="sub:${esc(t.id)}" data-focus="sub:${esc(t.id)}" data-enter="sub-add" data-id="${esc(t.id)}" value="${esc(ui.drafts['sub:'+t.id]||'')}">
+          <button class="btn" data-act="sub-add" data-id="${esc(t.id)}">新增</button>
+        </div>`}
+      <div class="actions"><button class="btn" data-act="task-edit" data-id="${esc(t.id)}">編輯任務</button>
+        <button class="btn danger" data-act="task-del" data-id="${esc(t.id)}">刪除任務</button></div>
+    </div>`:''}
+  </div>`;
+}
+
+function taskListHTML(p){
+  const sorted = list => [...list.filter(t=>!t.done), ...list.filter(t=>t.done)];
+  let body = '';
+  if (ui.cat === '全部'){
+    const cats = [...CATEGORIES, ...new Set(p.tasks.map(t=>t.category).filter(c=>!CATEGORIES.includes(c)))];
+    body = cats.map(c => {
+      const list = p.tasks.filter(t=>t.category===c); if (!list.length) return '';
+      const closed = ui.collapsed.has(c);
+      return `<button class="group-head" data-act="cat-collapse" data-k="${esc(c)}">${closed?'▸':'▾'} ${esc(c)}（${list.filter(t=>t.done).length}/${list.length}）</button>
+        ${closed?'':`<div class="list">${sorted(list).map(taskHTML).join('')}</div>`}`;
+    }).join('');
+  } else body = `<div class="list">${sorted(p.tasks.filter(t=>t.category===ui.cat)).map(taskHTML).join('')}</div>`;
+  const empty = !p.tasks.filter(t=>ui.cat==='全部'||t.category===ui.cat).length;
+  return `<div class="row between">${chips(['全部',...CATEGORIES].map(c=>[c,c]), ui.cat, 'cat')}
+    <button class="btn primary" data-act="task-new">＋ 新增任務</button></div>
+    ${empty?'<div class="empty">尚無任務</div>':body}`;
+}
+
+function detailHTML(p){
+  const end = p.end && p.status !== '完成' ? `<span class="${daysFromToday(p.end)<0?'t-urgent':'muted'}">（${dueText(p.end)}）</span>` : '';
+  const gantt = () => {
+    const dated = p.tasks.filter(t=>t.due);
+    if (!dated.length && !(p.start && p.end)) return '<div class="empty">尚無任務期限或專案起訖日期</div>';
+    return ganttHTML([
+      {label:'專案期程', sub:p.id, start:p.start, end:p.end, pct:pct(p.tasks), dots:[]},
+      ...[...dated].sort((a,b)=>a.due.localeCompare(b.due)).map(t=>({label:t.name, sub:t.owners.join('、'),
+        dots:[{date:t.due, done:t.done, over:isOverdue(t), title:`期限 ${fmtDate(t.due)}`}]}))]);
+  };
+  return `<div class="row between"><button class="btn" data-act="back">‹ 返回</button>
+      <span class="row"><button class="btn" data-act="edit-project">編輯案件</button>
+      ${p.archived?`<button class="btn" data-act="restore" data-id="${esc(p.id)}">恢復案件</button>`
+        :`<button class="btn danger" data-act="archive">封存</button>`}</span></div>
+    <section class="panel">
+      <div class="row between"><div class="grow"><div class="xs muted">${esc(p.id)}${p.archived?'・已封存':''}</div><div class="name">${esc(p.name)}</div></div><span class="pill">${esc(p.type)}</span></div>
+      <div class="info">
+        <div><span>業主</span>${esc(p.client||'—')}</div>
+        <div><span>負責人員</span>${esc(p.members.join('、')||'—')}</div>
+        <div><span>開始</span>${fmtDate(p.start)}</div>
+        <div><span>預計完成</span>${fmtDate(p.end)} ${end}</div>
+      </div>
+      ${p.clientDetail?`<div class="note">${esc(p.clientDetail)}</div>`:''}
+      <div class="row">${progress(p.tasks)}<span class="xs muted">${p.tasks.filter(t=>t.done).length}/${p.tasks.length} 完成</span></div>
+      <div class="chips">${STATUS_LIST.map(s=>`<button class="chip ${p.status===s?'on':''}" data-act="status" data-k="${s}">${s}</button>`).join('')}</div>
+    </section>
+    ${milestonesHTML(p)}
+    ${tabs([['tasks','任務清單'],['gantt','甘特圖']], ui.dtab, 'dtab')}
+    ${ui.dtab==='gantt'?gantt():taskListHTML(p)}`;
+}
+
+function ganttHTML(items){
+  const dates = items.flatMap(i => [i.start, i.end, ...i.dots.map(d=>d.date)]).map(dayNum).filter(n=>!Number.isNaN(n));
+  if (!dates.length) return '<div class="empty">尚無可顯示的日期</div>';
+  const today = dayNum(todayStr());
+  const toDate = n => new Date(n*86400000);
+  const monthStart = (n, add=0) => { const d = toDate(n); return Date.UTC(d.getUTCFullYear(), d.getUTCMonth()+add, 1)/86400000; };
+  let lo = monthStart(Math.min(...dates, today)), hi = monthStart(Math.max(...dates, today), 1);
+  if (hi - lo > 1830){ lo = Math.max(lo, monthStart(today, -36)); hi = Math.min(hi, monthStart(today, 24)); } // 避免錯誤日期撐爆版面
+  const span = Math.max(hi - lo, 1);
+  const pos = n => Math.max(0, Math.min(100, (n - lo) / span * 100));
+  const months = []; for (let m = lo; m < hi; m = monthStart(m,1)) months.push(m);
+  const grid = label => months.map(m => { const d = toDate(m);
+    return `<div class="g-month" style="left:${pos(m)}%">${label?(d.getUTCMonth()===0||m===lo?`${String(d.getUTCFullYear()).slice(2)}/`:'')+(d.getUTCMonth()+1)+'月':''}</div>`; }).join('');
+  const line = `<div class="g-today" style="left:${pos(today+0.5)}%"></div>`;
+  return `<div class="gantt" data-today="${pos(today)}"><div style="min-width:calc(var(--lw) + ${Math.max(months.length*56, 200)}px)">
+    <div class="g-row g-head"><div class="g-label muted">項目</div><div class="g-track">${grid(true)}${line}</div></div>
+    ${items.map(i => {
+      const s = dayNum(i.start), e = dayNum(i.end), hasBar = !Number.isNaN(s) && !Number.isNaN(e) && e >= s;
+      const tag = i.pid ? 'button' : 'div';
+      return `<div class="g-row"><${tag} class="g-label" ${i.pid?`data-act="open-project" data-id="${esc(i.pid)}"`:''} title="${esc(i.label)}">
+        <span>${esc(i.label)}</span><span class="xs muted">${esc(i.sub||'')}${i.pid&&!hasBar?'・缺起訖日':''}</span></${tag}>
+        <div class="g-track">${grid(false)}${line}
+        ${hasBar?`<div class="g-bar" style="left:${pos(s)}%;width:${Math.max(pos(e+1)-pos(s), .6)}%" title="${fmtDate(i.start)} – ${fmtDate(i.end)}　${i.pct}%"><i style="width:${i.pct}%"></i></div>`:''}
+        ${i.dots.map(d => { const n = dayNum(d.date); return n<lo||n>=hi?'':`<span class="g-dot ${d.done?'done':d.over?'over':''}" style="left:${pos(n+0.5)}%" title="${esc(d.title)}"></span>`; }).join('')}
+        </div></div>`;
+    }).join('')}
+  </div></div>`;
+}
+
+let ganttScroll = {key:'', x:0};
+function render(){
+  const m = model(), app = $('#app'), main = $('main');
+  const a = document.activeElement, focus = a && a.dataset && a.dataset.focus ? {k:a.dataset.focus, s:a.selectionStart, e:a.selectionEnd} : null;
+  const oldGantt = app.querySelector('.gantt');
+  if (oldGantt) ganttScroll.x = oldGantt.scrollLeft;
+  const y = main.scrollTop;
+  const p = ui.view === 'detail' ? m.projects.find(x=>x.id===ui.pid) : null;
+  if (ui.view === 'detail' && !p){
+    app.innerHTML = `<button class="btn" data-act="back">‹ 返回</button><div class="empty">${base.Projects?'找不到這個案件':'載入中…'}</div>`;
+  } else app.innerHTML = p ? detailHTML(p) : overviewHTML(m);
+  main.scrollTop = y;
+  const g = app.querySelector('.gantt');
+  if (g){
+    const key = `${ui.view}:${ui.pid}`;
+    if (ganttScroll.key !== key || !oldGantt){
+      const track = g.scrollWidth - parseFloat(getComputedStyle(g).getPropertyValue('--lw'));
+      g.scrollLeft = Math.max(0, track * g.dataset.today / 100 - g.clientWidth * .3);
+      ganttScroll.key = key;
+    } else g.scrollLeft = ganttScroll.x;
+  }
+  if (focus){
+    const el = [...app.querySelectorAll('[data-focus]')].find(e => e.dataset.focus === focus.k);
+    if (el){ el.focus({preventScroll:true}); try { el.setSelectionRange(focus.s, focus.e); } catch(e) {} }
+  }
+}
+// 背景更新時若正在輸入（含中文選字中），延後重繪
+let composing = false, deferred = false;
+function renderSoft(){ if (composing){ deferred = true; return; } render(); }
+
+let savedFlash = false;
+function flashSaved(){ savedFlash = true; setTimeout(()=>{ savedFlash = false; renderStatus(); }, 3000); }
+function renderStatus(){
+  const el = $('#sync-status');
+  const [cls, text] = blocked ? ['err', `未儲存 ${queue.length} 筆`]
+    : writing || queue.length ? ['busy', `儲存中 ${queue.length} 筆…`]
+    : syncing ? ['busy','同步中…'] : syncError ? ['err', syncError] : savedFlash ? ['ok','已儲存'] : ['',''];
+  el.className = 'sync ' + cls; el.textContent = text; el.title = text;
+  const b = $('#banner');
+  b.hidden = !blocked;
+  b.innerHTML = blocked ? `<span>寫入失敗：${esc(blocked)}。有 ${queue.length} 筆變更尚未存入試算表。</span>
+    <button class="btn primary" data-act="retry">重試</button><button class="btn" data-act="discard">放棄變更</button>` : '';
+}
+
+let toastTimer;
+function toast(msg){
+  const el = $('#toast'); el.textContent = msg; el.classList.add('show');
+  clearTimeout(toastTimer); toastTimer = setTimeout(()=>el.classList.remove('show'), 2600);
+}
+
+// ═══ 對話框 ═════════════════════════════════════════════════
+let dlgChain = Promise.resolve();
+function ask({title, body, ok='確定', cancel='取消'}){
+  const run = () => new Promise(resolve => {
+    const d = $('#dlg');
+    d.innerHTML = `<div class="modal" role="alertdialog"><h2>${esc(title)}</h2>
+      <p class="small" style="white-space:pre-wrap;margin:12px 0 18px;overflow-wrap:anywhere">${esc(body)}</p>
+      <div class="actions">${cancel?`<button class="btn" data-dlg="0">${esc(cancel)}</button>`:''}<button class="btn primary" data-dlg="1">${esc(ok)}</button></div></div>`;
+    d.hidden = false;
+    d.onclick = e => { const b = e.target.closest('[data-dlg]'); if (!b) return; d.hidden = true; d.onclick = null; resolve(b.dataset.dlg === '1'); };
+  });
+  return (dlgChain = dlgChain.then(run));
+}
+function openModal(title, html, onSubmit){
+  const el = $('#modal');
+  el.innerHTML = `<div class="modal" role="dialog" aria-label="${esc(title)}"><div class="modal-head"><h2>${esc(title)}</h2>
+    <button class="btn-icon" data-act="close-modal" aria-label="關閉">✕</button></div>${html}</div>`;
+  el.hidden = false;
+  const f = el.querySelector('form');
+  if (f) f.addEventListener('submit', e => { e.preventDefault(); onSubmit(f); });
+}
+function closeModal(){ $('#modal').hidden = true; $('#modal').innerHTML = ''; }
+
+const field = (label, inner) => `<div class="field"><label>${label}</label>${inner}</div>`;
+const options = (list, cur) => [...new Set([...list, cur].filter(Boolean))].map(v=>`<option ${v===cur?'selected':''}>${esc(v)}</option>`).join('');
+function peoplePicker(label, members, selected){
+  const all = [...new Set([...members, ...selected])]; // 保留已停用但仍掛名的人員
+  return `<div class="field"><div class="label">${label}（可多選）</div><div class="chips">${all.length
+    ? all.map(m=>`<button type="button" class="chip ${selected.includes(m)?'on':''}" data-act="pick" data-name="${esc(m)}" aria-pressed="${selected.includes(m)}">${esc(m)}</button>`).join('')
+    : '<span class="small muted">人員名單載入中…</span>'}</div></div>`;
+}
+const picked = f => [...f.querySelectorAll('[data-act="pick"].on')].map(b=>b.dataset.name);
+const formActions = label => `<div class="err-text" data-err></div><div class="actions">
+  <button type="button" class="btn" data-act="close-modal">取消</button><button type="submit" class="btn primary">${label}</button></div>`;
+const showErr = (f, msg) => { f.querySelector('[data-err]').textContent = msg; };
+
+function suggestId(projects, type){
+  const prefix = `WD_${type==='建築'?'A':'I'}_${String(new Date().getFullYear()).slice(2)}`;
+  const max = projects.reduce((n,p) => p.id.startsWith(prefix) ? Math.max(n, parseInt(p.id.slice(prefix.length),10)||0) : n, 0);
+  return prefix + pad2(max+1);
+}
+function projectForm(p){
+  if (!base.Projects){ toast('資料尚未載入完成，請稍候再試'); return; }
+  const m = model(), isNew = !p;
+  const v = p || {id:suggestId(m.projects,'室內'), name:'', type:'室內', status:'規劃中', client:'', clientDetail:'', start:'', end:'', members:[]};
+  openModal(isNew?'新增案件':`編輯案件 ${v.id}`, `<form class="form" novalidate>
+    <div class="row-2">
+      ${field('案號', `<input name="id" value="${esc(v.id)}" ${isNew?'':'readonly'} autocapitalize="characters">`)}
+      ${field('類型', `<select name="type">${options(TYPE_LIST, v.type)}</select>`)}
+    </div>
+    ${field('專案名稱', `<input name="name" value="${esc(v.name)}" placeholder="例：山居案">`)}
+    <div class="row-2">
+      ${field('業主 / 委託方', `<input name="client" value="${esc(v.client)}">`)}
+      ${field('狀態', `<select name="status">${options(STATUS_LIST, v.status)}</select>`)}
+    </div>
+    ${field('業主細部資訊', `<textarea name="clientDetail" placeholder="停車格號碼、樓層位置…">${esc(v.clientDetail)}</textarea>`)}
+    <div class="row-2">
+      ${field('開始日期', `<input type="date" name="start" value="${esc(v.start)}">`)}
+      ${field('預計完成', `<input type="date" name="end" value="${esc(v.end)}">`)}
+    </div>
+    ${peoplePicker('負責人員', m.members, v.members)}
+    ${formActions(isNew?'建立專案':'儲存')}
+  </form>`, f => {
+    const val = n => f.elements[n].value.trim();
+    const next = {name:val('name'), type:val('type'), status:val('status'), client:val('client'), clientDetail:val('clientDetail'),
+      start:val('start'), end:val('end'), members:picked(f).join(',')};
+    if (!next.name) return showErr(f,'請填寫專案名稱');
+    if (isNew && (!next.start || !next.end)) return showErr(f,'請填寫開始日期與預計完成日期');
+    if (next.start && next.end && next.end < next.start) return showErr(f,'預計完成日期早於開始日期');
+    if (isNew){
+      const id = val('id');
+      if (!/^[A-Za-z0-9_\-]+$/.test(id)) return showErr(f,'案號僅能使用英數字、底線與連字號');
+      if (model().projects.some(x=>x.id.toUpperCase()===id.toUpperCase())) return showErr(f,'此案號已存在，請修改');
+      if (enqueue(opAddProject({id, ...next, archived:'FALSE', milestones:JSON.stringify(defaultMilestones()), template:''}))){
+        closeModal(); go(id);
+      }
+    } else {
+      const before = {...v, members:v.members.join(',')};
+      const changes = {};
+      for (const k in next) if (normField(k,next[k]) !== normField(k,before[k])) changes[k] = next[k]; // 只寫有改的欄位
+      if (!Object.keys(changes).length) return closeModal();
+      if (enqueue(opEditProject(v.id, before, changes))) closeModal();
+    }
+  });
+  if (isNew){ // 切換類型時更新建議案號（使用者手動改過則不覆蓋）
+    const f = $('#modal form'); let auto = v.id;
+    f.elements.type.addEventListener('change', () => {
+      if (f.elements.id.value === auto) f.elements.id.value = auto = suggestId(model().projects, f.elements.type.value);
+    });
+  }
+}
+function taskForm(pid, t){
+  const m = model(), isNew = !t;
+  const v = t || {name:'', owners:[], due:'', note:'', category:CATEGORIES.includes(ui.cat)?ui.cat:'設計'};
+  openModal(isNew?'新增任務':'編輯任務', `<form class="form" novalidate>
+    ${field('任務名稱', `<input name="name" value="${esc(v.name)}">`)}
+    <div class="row-2">
+      ${field('期限（選填）', `<input type="date" name="due" value="${esc(v.due)}">`)}
+      ${field('類別', `<select name="category">${options(CATEGORIES, v.category)}</select>`)}
+    </div>
+    ${peoplePicker('負責人', m.members, v.owners)}
+    ${field('備註', `<textarea name="note">${esc(v.note)}</textarea>`)}
+    ${formActions(isNew?'確認新增':'儲存')}
+  </form>`, f => {
+    const val = n => f.elements[n].value.trim();
+    const next = {name:val('name'), due:val('due'), category:val('category'), note:val('note'), owners:picked(f).join(',')};
+    if (!next.name) return showErr(f,'請填寫任務名稱');
+    if (isNew){
+      const id = newId();
+      if (enqueue(opAddTask({id, projectId:pid, ...next, done:'FALSE', subtasks:'[]', images:'[]', updatedAt:new Date().toISOString()}))){
+        if (ui.cat !== '全部') ui.cat = next.category;
+        ui.collapsed.delete(next.category); closeModal(); render();
+      }
+    } else {
+      const before = {...v, owners:v.owners.join(',')};
+      const changes = {};
+      for (const k in next) if (normField(k,next[k]) !== normField(k,before[k])) changes[k] = next[k];
+      if (!Object.keys(changes).length) return closeModal();
+      if (enqueue(opEditTask(t.id, before, changes))) closeModal();
+    }
   });
 }
+function statModal(kind){
+  const list = model().projects.filter(p=>!p.archived).flatMap(p=>p.tasks
+    .filter(t => kind==='overdue' ? isOverdue(t) : isPayment(t.name)).map(t=>({p,t})))
+    .sort((a,b)=>(a.t.done-b.t.done) || (a.t.due||'9999').localeCompare(b.t.due||'9999'));
+  const title = kind==='overdue' ? `逾期任務（${list.length}）` : `工程請款（${list.filter(x=>!x.t.done).length} 待處理）`;
+  const byOwner = {};
+  if (kind==='overdue') list.forEach(({t}) => (t.owners.length?t.owners:['未指派']).forEach(o => byOwner[o] = (byOwner[o]||0)+1));
+  openModal(title, `${Object.keys(byOwner).length?`<div class="chips" style="margin-bottom:12px">${Object.entries(byOwner).map(([o,n])=>`<span class="pill">${esc(o)} ${n}</span>`).join('')}</div>`:''}
+    <div class="list">${list.length?list.map(({p,t})=>`<button class="card" data-act="goto-task" data-id="${esc(p.id)}" data-tid="${esc(t.id)}" style="${t.done?'opacity:.55':''}">
+      <div class="row between"><span class="grow">${esc(t.name)}</span><span class="small ${isOverdue(t)?'t-urgent':t.done?'t-ok':'muted'}">${t.done?'已完成':dueText(t.due)}</span></div>
+      <div class="row small muted"><span>${esc(p.id)}・${esc(p.name)}</span><span>${esc(t.owners.join('、'))}</span><span>${t.due?fmtDate(t.due):''}</span></div></button>`).join('')
+      :`<div class="empty">${kind==='overdue'?'目前沒有逾期任務':'目前無請款任務'}</div>`}</div>`);
+}
 
-let syncing = false;
-async function syncFromGAS(silent=false) {
-  if (syncing) return;
-  syncing = true;
-  setSyncStatus('syncing', '同步中…');
-  try {
-    const projRows = await gasGet('Projects');
-    rawProjects = projRows;
-    let taskRows = [['id','projectId','name','owners','due','done','note','updatedAt']];
-    try { taskRows = await gasGet('Tasks'); } catch(e) {}
-    rawTasks = taskRows;
-    cases = buildCases(parseProjects(projRows), parseTasks(taskRows));
-    saveCache();
-    setSyncStatus('ok', '已同步');
-    if (!silent) toast('資料已更新');
+// ═══ 導覽 ═══════════════════════════════════════════════════
+function route(){
+  const m = location.hash.match(/^#p\/(.+)$/);
+  let pid = null; if (m){ try { pid = decodeURIComponent(m[1]); } catch(e) {} }
+  if (pid !== ui.pid){ ui.dtab = 'tasks'; ui.cat = '全部'; ui.renaming = null; ui.drafts = {}; ui.collapsed.clear(); ui.open.clear(); }
+  ui.pid = pid; ui.view = pid ? 'detail' : 'overview';
+  render(); $('main').scrollTop = 0;
+}
+function go(pid){
+  const h = pid ? '#p/' + encodeURIComponent(pid) : '';
+  if (location.hash === h) return route();
+  if (h) location.hash = h;
+  else { history.pushState('', '', location.pathname + location.search); route(); }
+}
+
+// ═══ 事件 ═══════════════════════════════════════════════════
+const current = () => model().projects.find(p=>p.id===ui.pid);
+const findTask = id => current()?.tasks.find(t=>t.id===id);
+async function msGuard(){
+  if (!ui.ms) return true;
+  if (msKey(ui.ms.draft) === msKey(ui.ms.before)) { ui.ms = null; return true; }
+  const ok = await ask({title:'放棄里程碑編輯？', body:'尚未儲存的里程碑修改將會遺失。', ok:'放棄', cancel:'繼續編輯'});
+  if (ok) ui.ms = null;
+  return ok;
+}
+
+const actions = {
+  sync: () => { sync(true); },
+  theme: () => {
+    const cur = document.documentElement.getAttribute('data-theme') || (matchMedia('(prefers-color-scheme: light)').matches?'light':'dark');
+    const next = cur === 'light' ? 'dark' : 'light';
+    document.documentElement.setAttribute('data-theme', next);
+    try { localStorage.setItem(THEME_KEY, next); } catch(e) {}
+  },
+  retry: async () => { blocked = ''; renderStatus(); await sync(false); pump(); },
+  discard: async () => {
+    if (!await ask({title:'放棄未儲存的變更？', body:queue.map(o=>`・${o.label}`).join('\n'), ok:'放棄', cancel:'返回'})) return;
+    queue = []; blocked = ''; render(); renderStatus(); sync(false);
+  },
+  'new-project': () => projectForm(null),
+  'edit-project': () => { const p = current(); if (p) projectForm(p); },
+  'close-modal': closeModal,
+  pick: b => { b.classList.toggle('on'); b.setAttribute('aria-pressed', b.classList.contains('on')); },
+  tab: b => { ui.tab = b.dataset.k; render(); },
+  filter: b => { ui.filter = b.dataset.k; render(); },
+  'toggle-archived': () => { ui.showArchived = !ui.showArchived; render(); },
+  'open-project': b => go(b.dataset.id),
+  back: async () => { if (await msGuard()) go(null); },
+  stat: b => statModal(b.dataset.k),
+  'goto-task': b => { closeModal(); go(b.dataset.id); setTimeout(()=>{ ui.open.add(b.dataset.tid); render();
+    [...document.querySelectorAll('[data-act="task-open"]')].find(e=>e.dataset.id===b.dataset.tid)?.scrollIntoView({block:'center'}); }, 30); },
+  status: b => { const p = current(); if (p && p.status !== b.dataset.k) enqueue(opSetProject(p.id, '變更狀態', {status:b.dataset.k})); },
+  archive: async () => {
+    const p = current(); if (!p) return;
+    if (!await ask({title:'封存案件', body:`將「${p.name}」封存，狀態改為「完成」。可隨時恢復。`, ok:'封存'})) return;
+    if (enqueue(opSetProject(p.id, '封存案件', {archived:'TRUE', status:'完成'}))) go(null);
+  },
+  restore: b => { enqueue(opSetProject(b.dataset.id, '恢復案件', {archived:'FALSE', status:'進行中'})); },
+  'ms-edit': () => { const p = current(); if (p){ ui.ms = {pid:p.id, before:clone(p.milestones), draft:clone(p.milestones)}; render(); } },
+  'ms-cancel': () => { ui.ms = null; render(); },
+  'ms-save': () => {
+    const {pid, before, draft} = ui.ms;
+    if ([...draft.design, ...draft.construction].some(x=>!String(x.label).trim())) return toast('里程碑名稱不可空白');
+    ui.ms = null;
+    if (msKey(before) === msKey(draft) || !enqueue(opSaveMilestones(pid, before, draft))) render();
+  },
+  'ms-add': b => { ui.ms.draft[b.dataset.type].push({id:newId(), label:'新里程碑', done:false}); render(); },
+  'ms-remove': b => { const t = b.dataset.type; ui.ms.draft[t] = ui.ms.draft[t].filter(x=>String(x.id)!==b.dataset.id); render(); },
+  dtab: b => { ui.dtab = b.dataset.k; render(); },
+  cat: b => { ui.cat = b.dataset.k; render(); },
+  'cat-collapse': b => { const c = b.dataset.k; ui.collapsed.has(c) ? ui.collapsed.delete(c) : ui.collapsed.add(c); render(); },
+  'task-open': b => { const i = b.dataset.id; ui.open.has(i) ? ui.open.delete(i) : ui.open.add(i); render(); },
+  'task-new': () => { if (!base.Tasks) return toast('任務資料尚未載入'); taskForm(ui.pid, null); },
+  'task-edit': b => { const t = findTask(b.dataset.id); if (t) taskForm(ui.pid, t); },
+  'task-del': async b => {
+    const t = findTask(b.dataset.id); if (!t) return;
+    if (await ask({title:'刪除任務', body:`確定刪除「${t.name}」？子任務會一併刪除，無法復原。`, ok:'刪除'}))
+      enqueue(opDeleteTask(t.id, t.name, t.updatedAt));
+  },
+  'sub-add': b => {
+    const tid = b.dataset.id, key = 'sub:'+tid, name = (ui.drafts[key]||'').trim(); if (!name) return;
+    const sub = {id:newId(), name, done:false, images:[]};
+    delete ui.drafts[key];
+    if (!enqueue(opSubtasks(tid, `新增子任務 ${name}`, list => list.some(s=>s.id===sub.id) ? list : [...list, {...sub}]))) ui.drafts[key] = name;
     render();
-    setTimeout(()=>setSyncStatus('',''), 3000);
-  } catch(e) {
-    setSyncStatus('err', '同步失敗: '+e.message);
-    if (!silent) toast('同步失敗，顯示快取資料');
-    setTimeout(()=>setSyncStatus('',''), 5000);
-  } finally { syncing = false; }
-}
-
-async function writeProjectStatus(projectId, newStatus) {
-  const {headers, data} = rowsToMap(rawProjects);
-  const idx = data.findIndex(r => col(headers,r,'id') === projectId);
-  if (idx < 0) return;
-  const row = [...data[idx]];
-  const si = headers.indexOf('status');
-  if (si >= 0) row[si] = newStatus;
-  data[idx] = row;
-  rawProjects = [headers, ...data];
-  await gasPost({ sheet:'Projects', values: rawProjects });
-}
-async function writeNewTask(projectId, taskName) {
-  const {headers, data} = rowsToMap(rawTasks);
-  const id = Date.now().toString(), now = new Date().toISOString();
-  const newRow = headers.map(h => ({id,projectId,name:taskName,done:'FALSE',updatedAt:now,subtasks:'[]'}[h]||''));
-  rawTasks = [headers, ...data, newRow];
-  await gasPost({ sheet:'Tasks', values: rawTasks });
-}
-async function writeTaskDone(taskId, done) {
-  const {headers, data} = rowsToMap(rawTasks);
-  const idx = data.findIndex(r => col(headers,r,'id') === taskId);
-  if (idx < 0) return;
-  const row = [...data[idx]];
-  const di = headers.indexOf('done'), ui = headers.indexOf('updatedAt');
-  if (di >= 0) row[di] = done ? 'TRUE' : 'FALSE';
-  if (ui >= 0) row[ui] = new Date().toISOString();
-  data[idx] = row;
-  rawTasks = [headers, ...data];
-  await gasPost({ sheet:'Tasks', values: rawTasks });
-}
-
-function urgency(due) {
-  if (!due) return null;
-  const diff = (new Date(due) - new Date()) / 86400000;
-  if (diff < 0 || diff <= 3) return 'urgent';
-  if (diff <= 7) return 'warn';
-  return null;
-}
-function dueLabel(due) {
-  if (!due) return '';
-  const diff = Math.ceil((new Date(due) - new Date()) / 86400000);
-  if (diff < 0) return `逾期 ${-diff} 天`;
-  if (diff === 0) return '今天到期';
-  if (diff === 1) return '明天到期';
-  return due.replace(/-/g,'/');
-}
-function setSyncStatus(cls, text) {
-  const el = document.getElementById('sync-status');
-  el.className = 'sync-status'+(cls?' '+cls:'');
-  el.textContent = text;
-}
-function toast(msg, dur=2200) {
-  const el = document.getElementById('toast');
-  el.textContent = msg; el.classList.add('show');
-  setTimeout(()=>el.classList.remove('show'), dur);
-}
-
-function render() {
-  const list = document.getElementById('card-list');
-  const src  = filter==='all' ? cases : cases.filter(c=>c.status===filter);
-  document.getElementById('s-active').textContent = cases.filter(c=>c.status==='進行中').length;
-  document.getElementById('s-urgent').textContent = cases.filter(c=>urgency(c.due)==='urgent').length;
-  document.getElementById('s-warn').textContent   = cases.filter(c=>urgency(c.due)==='warn').length;
-  document.getElementById('s-total').textContent  = cases.length;
-  if (!src.length) {
-    list.innerHTML = `<div class="empty"><div class="empty-icon">📋</div>${cases.length?'此分類無案件':'同步中…'}</div>`;
-    return;
+  },
+  'sub-rename': b => { ui.renaming = `${b.dataset.id}:${b.dataset.sid}`; delete ui.drafts['ren:'+ui.renaming]; render(); },
+  'sub-rename-cancel': () => { ui.renaming = null; render(); },
+  'sub-rename-save': b => {
+    const {id:tid, sid} = b.dataset, key = `ren:${tid}:${sid}`, name = ui.drafts[key];
+    ui.renaming = null;
+    if (name !== undefined && name.trim())
+      enqueue(opSubtasks(tid, `子任務改名 ${name.trim()}`, list => { mustSub(list,sid).name = name.trim(); return list; }));
+    delete ui.drafts[key]; render();
+  },
+  'sub-del': async b => {
+    const {id:tid, sid} = b.dataset, s = findTask(tid)?.subtasks.find(x=>String(x.id)===sid); if (!s) return;
+    if (await ask({title:'刪除子任務', body:`確定刪除「${s.name}」？`, ok:'刪除'}))
+      enqueue(opSubtasks(tid, `刪除子任務 ${s.name}`, list => list.filter(x=>String(x.id)!==sid)));
+  },
+};
+document.addEventListener('click', e => {
+  const b = e.target.closest('[data-act]');
+  if (b){ actions[b.dataset.act]?.(b); return; }
+  if (e.target === $('#modal') && !$('#modal form')) closeModal(); // 表單開啟時點背景不關閉，避免誤失輸入
+});
+document.addEventListener('change', e => {
+  const el = e.target, kind = el.dataset.change; if (!kind) return;
+  const done = el.checked, {id, sid, type} = el.dataset;
+  let ok = true;
+  if (kind === 'task-done'){ const t = findTask(id); ok = !!t && enqueue(opTaskDone(id, t.name, done)); }
+  if (kind === 'sub-done') ok = enqueue(opSubtasks(id, '子任務勾選', list => { mustSub(list,sid).done = done; return list; }));
+  if (kind === 'ms-toggle'){
+    if (ui.ms){ const m = ui.ms.draft[type].find(x=>String(x.id)===id); if (m) m.done = done; render(); }
+    else ok = enqueue(opToggleMilestone(ui.pid, type, id, done));
   }
-  list.innerHTML = src.map(c => {
-    const ug = urgency(c.due), dl = dueLabel(c.due);
-    const pending = (c.todos||[]).filter(t=>!t.done), first = pending[0];
-    const doneAll = c.todos&&c.todos.length&&!pending.length;
-    return `<div class="card${ug?' '+ug:''}" data-id="${c.id}">
-      <div class="card-top">
-        <div><div class="card-id">${c.id}</div><div class="card-name">${c.name}</div></div>
-        <span class="phase-pill">${c.phase}</span>
-      </div>
-      <div class="card-meta">
-        <span class="meta-item"><svg width="12" height="12" viewBox="0 0 12 12" fill="none"><circle cx="6" cy="4" r="2.5" stroke="currentColor" stroke-width="1.2"/><path d="M2 10.5c0-2.2 1.8-4 4-4s4 1.8 4 4" stroke="currentColor" stroke-width="1.2" stroke-linecap="round"/></svg>${c.owner||'—'}</span>
-        ${dl?`<span class="meta-item deadline ${ug||''}"><svg width="12" height="12" viewBox="0 0 12 12" fill="none"><rect x="1.5" y="2" width="9" height="9" rx="1" stroke="currentColor" stroke-width="1.2"/><path d="M4 1v2M8 1v2M1.5 5h9" stroke="currentColor" stroke-width="1.2" stroke-linecap="round"/></svg>${dl}</span>`:''}
-        <span class="meta-item" style="color:${c.status==='進行中'?'var(--ok)':c.status==='暫停'?'var(--warn)':'var(--muted)'}">● ${c.status}</span>
-      </div>
-      ${first?`<div class="todo-preview"><div class="todo-dot"></div><span>${first.text}${pending.length>1?` +${pending.length-1} 項…`:''}</span></div>`
-             :doneAll?`<div class="todo-preview"><div class="todo-dot done"></div><span style="color:var(--ok)">任務全部完成</span></div>`:''}
-    </div>`;
-  }).join('');
-  list.querySelectorAll('.card').forEach(el=>el.addEventListener('click',()=>openEdit(el.dataset.id)));
-}
-
-document.getElementById('filter-bar').addEventListener('click', e=>{
-  const chip = e.target.closest('.chip'); if (!chip) return;
-  filter = chip.dataset.filter;
-  document.querySelectorAll('.chip').forEach(c=>c.classList.toggle('active',c===chip));
-  render();
+  if (!ok) render();
 });
-
-function openNew() {
-  editingId=null; modalTodos=[]; editingProjectId=null;
-  document.getElementById('modal-title').textContent='新增案件';
-  ['f-id','f-name','f-owner','f-due'].forEach(id=>document.getElementById(id).value='');
-  document.getElementById('f-phase').value='規劃中';
-  document.getElementById('f-status').value='進行中';
-  document.getElementById('modal-delete').hidden=true;
-  document.getElementById('modal-info').textContent='';
-  document.getElementById('todo-src').textContent='';
-  renderTodos(); document.getElementById('modal').classList.add('open');
-}
-function openEdit(id) {
-  const c = cases.find(x=>x.id===id); if (!c) return;
-  editingId=id; editingProjectId=id;
-  modalTodos = JSON.parse(JSON.stringify(c.todos||[]));
-  document.getElementById('modal-title').textContent=c.id;
-  document.getElementById('f-id').value=c.id;
-  document.getElementById('f-name').value=c.name;
-  document.getElementById('f-phase').value=c.phase;
-  document.getElementById('f-owner').value=c.owner||'';
-  document.getElementById('f-due').value=c.due||'';
-  document.getElementById('f-status').value=c.status||'進行中';
-  document.getElementById('modal-delete').hidden=false;
-  document.getElementById('todo-src').textContent='（來自 Google Sheets）';
-  document.getElementById('modal-info').textContent='勾選待辦將同步更新 Sheets';
-  renderTodos(); document.getElementById('modal').classList.add('open');
-}
-function closeModal(){ document.getElementById('modal').classList.remove('open'); document.getElementById('todo-input').value=''; }
-
-function renderTodos(){
-  document.getElementById('todo-list').innerHTML = modalTodos.map((t,i)=>`
-    <div class="todo-row">
-      <input type="checkbox" id="tc${i}" ${t.done?'checked':''} onchange="toggleTodo(${i})">
-      <span class="todo-text ${t.done?'done':''}">${t.text}</span>
-      <button class="btn-icon todo-del" onclick="removeTodo(${i})" type="button">×</button>
-    </div>`).join('');
-}
-function toggleTodo(i){
-  modalTodos[i].done=!modalTodos[i].done; renderTodos();
-  const tid = modalTodos[i].taskId;
-  if (tid) writeTaskDone(tid, modalTodos[i].done).then(()=>saveCache()).catch(()=>toast('勾選同步失敗'));
-}
-function removeTodo(i){ modalTodos.splice(i,1); renderTodos(); }
-
-document.getElementById('todo-add-btn').addEventListener('click',()=>addTodo());
-document.getElementById('todo-input').addEventListener('keydown',e=>{if(e.key==='Enter'){e.preventDefault();addTodo();}});
-function addTodo(){
-  const v=document.getElementById('todo-input').value.trim(); if(!v) return;
-  modalTodos.push({text:v,done:false}); document.getElementById('todo-input').value=''; renderTodos();
-  if(editingProjectId) writeNewTask(editingProjectId,v).then(()=>{toast('待辦已新增');saveCache();}).catch(()=>toast('新增失敗，僅暫存'));
-}
-
-document.getElementById('modal-save').addEventListener('click', async ()=>{
-  const id=document.getElementById('f-id').value.trim(), name=document.getElementById('f-name').value.trim();
-  if(!id||!name){ toast('請填寫案號與案名'); return; }
-  const newStatus=document.getElementById('f-status').value;
-  const btn=document.getElementById('modal-save');
-  btn.textContent='同步中…'; btn.disabled=true;
-  try {
-    if (editingId) {
-      await writeProjectStatus(id, newStatus);
-      const c=cases.find(x=>x.id===id);
-      if(c){ c.status=newStatus; c.owner=document.getElementById('f-owner').value.trim(); }
-      toast('已同步到 Google Sheets');
-    } else {
-      cases.push({id,name,phase:document.getElementById('f-phase').value,
-        owner:document.getElementById('f-owner').value.trim(),
-        due:document.getElementById('f-due').value,status:newStatus,todos:[...modalTodos]});
-      toast('已暫存（新增案件請在 wd-progress 建立）');
-    }
-    saveCache(); closeModal(); render();
-  } catch(e) { toast('同步失敗，已暫存'); closeModal(); render(); }
-  finally { btn.textContent='儲存並同步'; btn.disabled=false; }
+document.addEventListener('input', e => {
+  const el = e.target;
+  if (el.dataset.input === 'draft') ui.drafts[el.dataset.key] = el.value;
+  if (el.dataset.input === 'ms-label' && ui.ms){
+    const m = ui.ms.draft[el.dataset.type].find(x=>String(x.id)===el.dataset.id); if (m) m.label = el.value;
+  }
 });
-
-document.getElementById('modal-delete').addEventListener('click',()=>{
-  if(!confirm(`確定移除「${editingId}」？`)) return;
-  cases=cases.filter(c=>c.id!==editingId);
-  saveCache(); closeModal(); render(); toast('已移除');
+document.addEventListener('compositionstart', () => { composing = true; });
+document.addEventListener('compositionend', () => { composing = false; if (deferred){ deferred = false; setTimeout(render); } });
+document.addEventListener('focusout', () => { if (composing){ composing = false; } });
+document.addEventListener('keydown', e => {
+  if (e.isComposing || e.keyCode === 229) return;   // 中文選字中的 Enter 不送出
+  if (e.key === 'Enter' && e.target.dataset.enter){ e.preventDefault(); actions[e.target.dataset.enter](e.target); }
+  if (e.key === 'Escape' && $('#dlg').hidden && !$('#modal').hidden) closeModal();
 });
+addEventListener('hashchange', route);
+addEventListener('popstate', route);
+addEventListener('beforeunload', e => { if (queue.length || ui.ms){ e.preventDefault(); e.returnValue = ''; } });
+document.addEventListener('visibilitychange', () => { if (!document.hidden) sync(false); });
+addEventListener('online', () => { if (blocked) actions.retry(); else sync(false); });
 
-document.getElementById('new-btn').addEventListener('click',openNew);
-document.getElementById('modal-close').addEventListener('click',closeModal);
-document.getElementById('modal').addEventListener('click',e=>{if(e.target===e.currentTarget)closeModal();});
-document.getElementById('sync-btn').addEventListener('click',()=>syncFromGAS(false));
-
-(()=>{ let t=''; try{t=localStorage.getItem(THEME_KEY)||'';}catch(e){} if(t)document.documentElement.setAttribute('data-theme',t); })();
-document.getElementById('theme-btn').addEventListener('click',()=>{
-  const cur=document.documentElement.getAttribute('data-theme');
-  const next=cur==='light'?'dark':'light';
-  document.documentElement.setAttribute('data-theme',next);
-  try{localStorage.setItem(THEME_KEY,next);}catch(e){}
-});
-
+// ═══ 啟動 ═══════════════════════════════════════════════════
+try { const t = localStorage.getItem(THEME_KEY); if (t) document.documentElement.setAttribute('data-theme', t); } catch(e) {}
 loadCache();
-if(cases.length) render();
-syncFromGAS(cases.length > 0);
-setInterval(()=>syncFromGAS(true), 5*60*1000);
+route();
+sync(false);
+setInterval(() => { if (!document.hidden && !writing) sync(false); }, SYNC_MS);
 </script>
 </body>
 </html>
