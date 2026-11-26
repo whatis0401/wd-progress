@@ -1,0 +1,564 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#111111">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="WD 看板">
+<title>何為設計 進度看板</title>
+<style>
+:root {
+  --bg:      #111;
+  --surface: #1c1c1c;
+  --border:  #2e2e2e;
+  --fg:      #e8e8e8;
+  --muted:   #888;
+  --urgent:  #e05c3a;
+  --warn:    #d4a017;
+  --ok:      #5c8c5c;
+  --ff: "Microsoft JhengHei","微軟正黑體","PingFang TC","Noto Sans TC",sans-serif;
+  --r: 4px;
+  color-scheme: dark;
+}
+@media (prefers-color-scheme: light) {
+  :root:not([data-theme="dark"]) {
+    --bg:#f2f2f0; --surface:#fff; --border:#ddd; --fg:#111; --muted:#666;
+    color-scheme: light;
+  }
+}
+:root[data-theme="light"] {
+  --bg:#f2f2f0; --surface:#fff; --border:#ddd; --fg:#111; --muted:#666;
+  color-scheme: light;
+}
+*,*::before,*::after{box-sizing:border-box;margin:0;padding:0}
+html,body{height:100%;font-family:var(--ff);background:var(--bg);color:var(--fg);font-size:14px;line-height:1.5}
+body{display:flex;flex-direction:column;
+  padding-left:max(0px,env(safe-area-inset-left,0px));
+  padding-right:max(0px,env(safe-area-inset-right,0px))}
+body::before{content:"";position:fixed;inset:0 0 auto;height:env(safe-area-inset-top,0px);z-index:60;background:var(--bg)}
+button{font-family:var(--ff);cursor:pointer;border:none;background:none;color:var(--fg)}
+
+header{
+  position:sticky;top:env(safe-area-inset-top,0px);z-index:50;
+  background:var(--bg);border-bottom:1px solid var(--border);
+  display:flex;align-items:center;justify-content:space-between;
+  padding:12px max(16px,env(safe-area-inset-left,0px));
+  padding-left:max(16px,env(safe-area-inset-left,0px));
+  padding-right:max(16px,env(safe-area-inset-right,0px));
+}
+.logo{font-size:13px;letter-spacing:.15em;color:var(--muted);text-transform:uppercase}
+.logo strong{color:var(--fg)}
+.hdr-r{display:flex;gap:8px;align-items:center}
+.sync-status{font-size:11px;color:var(--muted);letter-spacing:.03em;transition:color .3s}
+.sync-status.syncing{color:var(--warn)}
+.sync-status.ok{color:var(--ok)}
+.sync-status.err{color:var(--urgent)}
+.btn-icon{width:32px;height:32px;display:grid;place-items:center;border-radius:var(--r);transition:background .15s;font-size:16px}
+.btn-icon:hover{background:var(--border)}
+.btn-add{font-size:12px;letter-spacing:.05em;padding:6px 14px;border-radius:var(--r);background:var(--fg);color:var(--bg);font-weight:600}
+.btn-add:hover{opacity:.85}
+
+.stats{display:flex;border-bottom:1px solid var(--border);
+  padding:0 max(16px,env(safe-area-inset-left,0px))}
+.stat{flex:1;text-align:center;padding:10px 0}
+.stat+.stat{border-left:1px solid var(--border)}
+.stat-num{font-size:20px;font-variant-numeric:tabular-nums;font-weight:700}
+.stat-label{font-size:11px;color:var(--muted);letter-spacing:.08em}
+.stat-num.u{color:var(--urgent)}
+.stat-num.w{color:var(--warn)}
+
+.filter-bar{display:flex;gap:8px;overflow-x:auto;scrollbar-width:none;
+  padding:10px max(16px,env(safe-area-inset-left,0px));
+  border-bottom:1px solid var(--border)}
+.filter-bar::-webkit-scrollbar{display:none}
+.chip{flex-shrink:0;font-size:12px;padding:4px 12px;border-radius:20px;
+  border:1px solid var(--border);background:none;color:var(--muted);transition:all .15s;cursor:pointer}
+.chip.active{background:var(--fg);color:var(--bg);border-color:var(--fg)}
+
+main{flex:1;overflow-y:auto;
+  padding:12px max(16px,env(safe-area-inset-right,0px)) 32px max(16px,env(safe-area-inset-left,0px));
+  padding-bottom:max(32px,env(safe-area-inset-bottom,32px))}
+#card-list{display:flex;flex-direction:column;gap:8px}
+.empty{text-align:center;color:var(--muted);padding:48px 16px;font-size:13px}
+.empty-icon{font-size:32px;margin-bottom:8px}
+
+.card{background:var(--surface);border:1px solid var(--border);border-radius:var(--r);
+  padding:14px 16px;display:grid;gap:10px;cursor:pointer;transition:border-color .15s}
+.card:hover{border-color:var(--muted)}
+.card.urgent{border-left:3px solid var(--urgent)}
+.card.warn{border-left:3px solid var(--warn)}
+.card-top{display:flex;align-items:flex-start;justify-content:space-between;gap:12px}
+.card-id{font-size:11px;letter-spacing:.1em;color:var(--muted);font-variant-numeric:tabular-nums}
+.card-name{font-size:15px;font-weight:600}
+.phase-pill{font-size:11px;padding:2px 8px;border-radius:2px;
+  border:1px solid var(--border);color:var(--muted);flex-shrink:0;letter-spacing:.05em}
+.card-meta{display:flex;flex-wrap:wrap;gap:6px 16px;font-size:12px;color:var(--muted)}
+.meta-item{display:flex;align-items:center;gap:4px}
+.deadline{font-variant-numeric:tabular-nums}
+.deadline.urgent{color:var(--urgent);font-weight:600}
+.deadline.warn{color:var(--warn);font-weight:600}
+.todo-preview{font-size:12px;color:var(--muted);border-top:1px solid var(--border);
+  padding-top:8px;display:flex;gap:6px;align-items:flex-start}
+.todo-dot{width:5px;height:5px;border-radius:50%;background:var(--muted);flex-shrink:0;margin-top:5px}
+.todo-dot.done{background:var(--ok)}
+
+.modal-bg{display:none;position:fixed;inset:0;z-index:100;
+  background:rgba(0,0,0,.72);align-items:flex-end;
+  padding:env(safe-area-inset-top,0px) 0 0}
+.modal-bg.open{display:flex}
+.modal{width:100%;max-height:92dvh;overflow-y:auto;
+  background:var(--surface);border-radius:8px 8px 0 0;
+  padding:24px max(16px,env(safe-area-inset-right,0px)) max(32px,env(safe-area-inset-bottom,32px)) max(16px,env(safe-area-inset-left,0px))}
+.modal-header{display:flex;justify-content:space-between;align-items:center;margin-bottom:20px}
+.modal-title{font-size:15px;font-weight:700;letter-spacing:.05em}
+.modal-close{font-size:20px;color:var(--muted);line-height:1}
+.form-grid{display:flex;flex-direction:column;gap:14px}
+.field label{display:block;font-size:11px;letter-spacing:.1em;color:var(--muted);margin-bottom:5px;text-transform:uppercase}
+.field input,.field select,.field textarea{
+  width:100%;background:var(--bg);border:1px solid var(--border);
+  border-radius:var(--r);color:var(--fg);font-family:var(--ff);
+  font-size:14px;padding:9px 11px;outline:none;transition:border-color .15s}
+.field input:focus,.field select:focus,.field textarea:focus{border-color:var(--muted)}
+.field textarea{resize:vertical;min-height:60px}
+.field select option{background:var(--surface)}
+.row-2{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+.todo-list{display:flex;flex-direction:column;gap:6px;margin-top:6px}
+.todo-row{display:flex;gap:8px;align-items:center}
+.todo-row input[type="checkbox"]{accent-color:var(--fg);width:16px;height:16px;flex-shrink:0;cursor:pointer}
+.todo-text{flex:1;font-size:13px}
+.todo-text.done{text-decoration:line-through;color:var(--muted)}
+.todo-del{font-size:16px;color:var(--muted);line-height:1;padding:2px 4px}
+.todo-add-row{display:flex;gap:8px;margin-top:6px}
+.todo-add-row input{flex:1}
+.btn-sm{font-size:12px;padding:7px 14px;border-radius:var(--r);
+  border:1px solid var(--border);color:var(--muted);cursor:pointer;background:none;font-family:var(--ff)}
+.btn-sm:hover{background:var(--border)}
+.modal-actions{display:flex;gap:8px;margin-top:20px;flex-wrap:wrap}
+.btn-primary{flex:1;padding:11px;border-radius:var(--r);
+  background:var(--fg);color:var(--bg);font-weight:700;
+  font-size:13px;font-family:var(--ff);cursor:pointer;border:none}
+.btn-primary:hover{opacity:.85}
+.btn-danger{padding:11px 16px;border-radius:var(--r);
+  border:1px solid #c0392b22;color:var(--urgent);
+  font-size:13px;font-family:var(--ff);cursor:pointer;background:none}
+.btn-danger:hover{background:#c0392b18}
+.modal-info{font-size:11px;color:var(--muted);margin-top:8px;line-height:1.6}
+
+#toast{position:fixed;bottom:max(24px,env(safe-area-inset-bottom,24px));
+  left:50%;transform:translateX(-50%) translateY(12px);
+  background:var(--fg);color:var(--bg);font-size:13px;padding:9px 18px;
+  border-radius:20px;opacity:0;transition:opacity .2s,transform .2s;pointer-events:none;
+  white-space:nowrap;z-index:200}
+#toast.show{opacity:1;transform:translateX(-50%) translateY(0)}
+</style>
+</head>
+<body>
+
+<header>
+  <div class="logo"><strong>WHATIS</strong> DESIGN</div>
+  <div class="hdr-r">
+    <span class="sync-status" id="sync-status"></span>
+    <button class="btn-icon" id="sync-btn" title="立即同步">↻</button>
+    <button class="btn-icon" id="theme-btn" title="切換主題">◑</button>
+    <button class="btn-add" id="new-btn">＋ 新增</button>
+  </div>
+</header>
+
+<div class="stats">
+  <div class="stat"><div class="stat-num" id="s-active">—</div><div class="stat-label">進行中</div></div>
+  <div class="stat"><div class="stat-num u" id="s-urgent">—</div><div class="stat-label">緊急期限</div></div>
+  <div class="stat"><div class="stat-num w" id="s-warn">—</div><div class="stat-label">即將到期</div></div>
+  <div class="stat"><div class="stat-num" id="s-total">—</div><div class="stat-label">案件總數</div></div>
+</div>
+
+<div class="filter-bar" id="filter-bar">
+  <button class="chip active" data-filter="all">全部</button>
+  <button class="chip" data-filter="進行中">進行中</button>
+  <button class="chip" data-filter="規劃中">規劃中</button>
+  <button class="chip" data-filter="暫停">暫停</button>
+  <button class="chip" data-filter="完成">完成</button>
+</div>
+
+<main><div id="card-list"></div></main>
+
+<div class="modal-bg" id="modal">
+  <div class="modal">
+    <div class="modal-header">
+      <span class="modal-title" id="modal-title">新增案件</span>
+      <button class="modal-close" id="modal-close">✕</button>
+    </div>
+    <div class="form-grid">
+      <div class="row-2">
+        <div class="field"><label>案號</label><input id="f-id" placeholder="WD_I_2601"></div>
+        <div class="field"><label>階段</label>
+          <select id="f-phase">
+            <option>規劃中</option><option>設計發展</option><option>施工圖</option>
+            <option>監造</option><option>完工</option><option>暫停</option>
+          </select>
+        </div>
+      </div>
+      <div class="field"><label>案名</label><input id="f-name" placeholder="山居案"></div>
+      <div class="row-2">
+        <div class="field"><label>負責人</label><input id="f-owner" placeholder="崑銓、安蒂"></div>
+        <div class="field"><label>下個期限</label><input id="f-due" type="date"></div>
+      </div>
+      <div class="field"><label>狀態</label>
+        <select id="f-status">
+          <option>進行中</option><option>規劃中</option><option>暫停</option><option>完成</option>
+        </select>
+      </div>
+      <div class="field">
+        <label>待辦事項 <span id="todo-src" style="font-size:10px;text-transform:none;letter-spacing:0"></span></label>
+        <div class="todo-list" id="todo-list"></div>
+        <div class="todo-add-row">
+          <input id="todo-input" placeholder="新增待辦…" style="font-size:13px">
+          <button class="btn-sm" id="todo-add-btn" type="button">新增</button>
+        </div>
+      </div>
+    </div>
+    <div class="modal-actions">
+      <button class="btn-primary" id="modal-save" type="button">儲存並同步</button>
+      <button class="btn-danger" id="modal-delete" hidden type="button">刪除</button>
+    </div>
+    <div class="modal-info" id="modal-info"></div>
+  </div>
+</div>
+
+<div id="toast"></div>
+
+<script>
+const GAS_URL   = 'https://script.google.com/macros/s/AKfycbwsiomxJ5rB8dVRciy8OGmU6b0R6dunX8mnXWDwgzhVgwytTu6mOu6DbeBVYC7CRc2tTw/exec';
+const SHEET_ID  = '1uE6tCpR6dOPoWxgdP8yw1mHc58V2nMANRI7pEMzujAg';
+const CACHE_KEY = 'wd_kanban_cache_v2';
+const THEME_KEY = 'wd_theme';
+
+let cases = [], rawProjects = [], rawTasks = [];
+let filter = 'all', editingId = null, modalTodos = [], editingProjectId = null;
+
+function loadCache() {
+  try {
+    const d = JSON.parse(localStorage.getItem(CACHE_KEY));
+    if (d && d.cases) { cases = d.cases; rawProjects = d.rawProjects||[]; rawTasks = d.rawTasks||[]; }
+  } catch(e) {}
+}
+function saveCache() {
+  try { localStorage.setItem(CACHE_KEY, JSON.stringify({cases, rawProjects, rawTasks, ts: Date.now()})); } catch(e) {}
+}
+
+// RFC 4180 CSV 解析（支援欄位內換行）
+function parseCSV(text) {
+  const rows = [];
+  let cells = [], cur = '', inQ = false;
+  for (let i = 0; i < text.length; i++) {
+    const ch = text[i], next = text[i+1];
+    if (inQ) {
+      if (ch === '"' && next === '"') { cur += '"'; i++; }
+      else if (ch === '"') { inQ = false; }
+      else { cur += ch; }
+    } else {
+      if (ch === '"') { inQ = true; }
+      else if (ch === ',') { cells.push(cur); cur = ''; }
+      else if (ch === '\r' && next === '\n') { cells.push(cur); rows.push(cells); cells = []; cur = ''; i++; }
+      else if (ch === '\n') { cells.push(cur); rows.push(cells); cells = []; cur = ''; }
+      else { cur += ch; }
+    }
+  }
+  if (cur || cells.length) { cells.push(cur); rows.push(cells); }
+  return rows.filter(r => r.some(c => c.trim()));
+}
+
+async function gasGet(sheet) {
+  const url = `https://docs.google.com/spreadsheets/d/${SHEET_ID}/gviz/tq?tqx=out:csv&sheet=${encodeURIComponent(sheet)}`;
+  const r = await fetch(url);
+  if (!r.ok) throw new Error(`GET ${sheet} ${r.status}`);
+  return parseCSV(await r.text());
+}
+async function gasPost(body) {
+  const r = await fetch(GAS_URL, { method:'POST', headers:{'Content-Type':'text/plain'}, body: JSON.stringify(body) });
+  if (!r.ok) throw new Error('POST failed');
+  return r.json();
+}
+
+function rowsToMap(rows) {
+  if (!rows || rows.length < 2) return { headers:[], data:[] };
+  return { headers: rows[0], data: rows.slice(1) };
+}
+function col(headers, row, name) {
+  const i = headers.indexOf(name);
+  return i >= 0 ? (row[i]||'') : '';
+}
+
+function parseProjects(rows) {
+  const {headers, data} = rowsToMap(rows);
+  return data
+    .filter(r => col(headers,r,'archived') !== 'TRUE')
+    .map(r => ({
+      id: col(headers,r,'id'), name: col(headers,r,'name'),
+      type: col(headers,r,'type'), status: col(headers,r,'status'),
+      end: col(headers,r,'end'), members: col(headers,r,'members'),
+      milestones: col(headers,r,'milestones'),
+    }));
+}
+function parseTasks(rows) {
+  const {headers, data} = rowsToMap(rows);
+  return data.map(r => ({
+    id: col(headers,r,'id'), projectId: col(headers,r,'projectId'),
+    name: col(headers,r,'name'),
+    owners: col(headers,r,'owners')||col(headers,r,'owner')||'',
+    due: col(headers,r,'due'), done: col(headers,r,'done')==='TRUE',
+    note: col(headers,r,'note'), updatedAt: col(headers,r,'updatedAt'),
+  }));
+}
+function mapStatus(s) {
+  return {'進行中':'進行中','規劃中':'規劃中','暫停':'暫停','完成':'完成',
+          'active':'進行中','planning':'規劃中','paused':'暫停','done':'完成'}[s] || s || '進行中';
+}
+
+function buildCases(projects, tasks) {
+  return projects.map(p => {
+    const ptasks = tasks.filter(t => t.projectId === p.id);
+    const pending = ptasks.filter(t => !t.done);
+    const done    = ptasks.filter(t =>  t.done);
+    let milestones = [];
+    try {
+      const ms = JSON.parse(p.milestones || '{}');
+      milestones = [...(ms.design||[]), ...(ms.construction||[])].map(m => ({text:m.label, done:!!m.done, taskId:null}));
+    } catch(e) {}
+    const todos = ptasks.length > 0
+      ? [...pending.map(t=>({text:t.name+(t.due?`（${t.due}）`:''), done:false, taskId:t.id})),
+         ...done.map(t=>({text:t.name, done:true, taskId:t.id}))]
+      : milestones;
+    const nextDue = pending.map(t=>t.due).filter(Boolean).sort()[0] || p.end || '';
+    const typeMap = {architecture:'建築', interior:'室內', 'A+B':'A+B'};
+    return {
+      id: p.id, name: p.name,
+      phase: typeMap[p.type] || p.type || '—',
+      owner: p.members, due: nextDue,
+      status: mapStatus(p.status), todos,
+    };
+  });
+}
+
+let syncing = false;
+async function syncFromGAS(silent=false) {
+  if (syncing) return;
+  syncing = true;
+  setSyncStatus('syncing', '同步中…');
+  try {
+    const projRows = await gasGet('Projects');
+    rawProjects = projRows;
+    let taskRows = [['id','projectId','name','owners','due','done','note','updatedAt']];
+    try { taskRows = await gasGet('Tasks'); } catch(e) {}
+    rawTasks = taskRows;
+    cases = buildCases(parseProjects(projRows), parseTasks(taskRows));
+    saveCache();
+    setSyncStatus('ok', '已同步');
+    if (!silent) toast('資料已更新');
+    render();
+    setTimeout(()=>setSyncStatus('',''), 3000);
+  } catch(e) {
+    setSyncStatus('err', '同步失敗: '+e.message);
+    if (!silent) toast('同步失敗，顯示快取資料');
+    setTimeout(()=>setSyncStatus('',''), 5000);
+  } finally { syncing = false; }
+}
+
+async function writeProjectStatus(projectId, newStatus) {
+  const {headers, data} = rowsToMap(rawProjects);
+  const idx = data.findIndex(r => col(headers,r,'id') === projectId);
+  if (idx < 0) return;
+  const row = [...data[idx]];
+  const si = headers.indexOf('status');
+  if (si >= 0) row[si] = newStatus;
+  data[idx] = row;
+  rawProjects = [headers, ...data];
+  await gasPost({ sheet:'Projects', values: rawProjects });
+}
+async function writeNewTask(projectId, taskName) {
+  const {headers, data} = rowsToMap(rawTasks);
+  const id = Date.now().toString(), now = new Date().toISOString();
+  const newRow = headers.map(h => ({id,projectId,name:taskName,done:'FALSE',updatedAt:now,subtasks:'[]'}[h]||''));
+  rawTasks = [headers, ...data, newRow];
+  await gasPost({ sheet:'Tasks', values: rawTasks });
+}
+async function writeTaskDone(taskId, done) {
+  const {headers, data} = rowsToMap(rawTasks);
+  const idx = data.findIndex(r => col(headers,r,'id') === taskId);
+  if (idx < 0) return;
+  const row = [...data[idx]];
+  const di = headers.indexOf('done'), ui = headers.indexOf('updatedAt');
+  if (di >= 0) row[di] = done ? 'TRUE' : 'FALSE';
+  if (ui >= 0) row[ui] = new Date().toISOString();
+  data[idx] = row;
+  rawTasks = [headers, ...data];
+  await gasPost({ sheet:'Tasks', values: rawTasks });
+}
+
+function urgency(due) {
+  if (!due) return null;
+  const diff = (new Date(due) - new Date()) / 86400000;
+  if (diff < 0 || diff <= 3) return 'urgent';
+  if (diff <= 7) return 'warn';
+  return null;
+}
+function dueLabel(due) {
+  if (!due) return '';
+  const diff = Math.ceil((new Date(due) - new Date()) / 86400000);
+  if (diff < 0) return `逾期 ${-diff} 天`;
+  if (diff === 0) return '今天到期';
+  if (diff === 1) return '明天到期';
+  return due.replace(/-/g,'/');
+}
+function setSyncStatus(cls, text) {
+  const el = document.getElementById('sync-status');
+  el.className = 'sync-status'+(cls?' '+cls:'');
+  el.textContent = text;
+}
+function toast(msg, dur=2200) {
+  const el = document.getElementById('toast');
+  el.textContent = msg; el.classList.add('show');
+  setTimeout(()=>el.classList.remove('show'), dur);
+}
+
+function render() {
+  const list = document.getElementById('card-list');
+  const src  = filter==='all' ? cases : cases.filter(c=>c.status===filter);
+  document.getElementById('s-active').textContent = cases.filter(c=>c.status==='進行中').length;
+  document.getElementById('s-urgent').textContent = cases.filter(c=>urgency(c.due)==='urgent').length;
+  document.getElementById('s-warn').textContent   = cases.filter(c=>urgency(c.due)==='warn').length;
+  document.getElementById('s-total').textContent  = cases.length;
+  if (!src.length) {
+    list.innerHTML = `<div class="empty"><div class="empty-icon">📋</div>${cases.length?'此分類無案件':'同步中…'}</div>`;
+    return;
+  }
+  list.innerHTML = src.map(c => {
+    const ug = urgency(c.due), dl = dueLabel(c.due);
+    const pending = (c.todos||[]).filter(t=>!t.done), first = pending[0];
+    const doneAll = c.todos&&c.todos.length&&!pending.length;
+    return `<div class="card${ug?' '+ug:''}" data-id="${c.id}">
+      <div class="card-top">
+        <div><div class="card-id">${c.id}</div><div class="card-name">${c.name}</div></div>
+        <span class="phase-pill">${c.phase}</span>
+      </div>
+      <div class="card-meta">
+        <span class="meta-item"><svg width="12" height="12" viewBox="0 0 12 12" fill="none"><circle cx="6" cy="4" r="2.5" stroke="currentColor" stroke-width="1.2"/><path d="M2 10.5c0-2.2 1.8-4 4-4s4 1.8 4 4" stroke="currentColor" stroke-width="1.2" stroke-linecap="round"/></svg>${c.owner||'—'}</span>
+        ${dl?`<span class="meta-item deadline ${ug||''}"><svg width="12" height="12" viewBox="0 0 12 12" fill="none"><rect x="1.5" y="2" width="9" height="9" rx="1" stroke="currentColor" stroke-width="1.2"/><path d="M4 1v2M8 1v2M1.5 5h9" stroke="currentColor" stroke-width="1.2" stroke-linecap="round"/></svg>${dl}</span>`:''}
+        <span class="meta-item" style="color:${c.status==='進行中'?'var(--ok)':c.status==='暫停'?'var(--warn)':'var(--muted)'}">● ${c.status}</span>
+      </div>
+      ${first?`<div class="todo-preview"><div class="todo-dot"></div><span>${first.text}${pending.length>1?` +${pending.length-1} 項…`:''}</span></div>`
+             :doneAll?`<div class="todo-preview"><div class="todo-dot done"></div><span style="color:var(--ok)">任務全部完成</span></div>`:''}
+    </div>`;
+  }).join('');
+  list.querySelectorAll('.card').forEach(el=>el.addEventListener('click',()=>openEdit(el.dataset.id)));
+}
+
+document.getElementById('filter-bar').addEventListener('click', e=>{
+  const chip = e.target.closest('.chip'); if (!chip) return;
+  filter = chip.dataset.filter;
+  document.querySelectorAll('.chip').forEach(c=>c.classList.toggle('active',c===chip));
+  render();
+});
+
+function openNew() {
+  editingId=null; modalTodos=[]; editingProjectId=null;
+  document.getElementById('modal-title').textContent='新增案件';
+  ['f-id','f-name','f-owner','f-due'].forEach(id=>document.getElementById(id).value='');
+  document.getElementById('f-phase').value='規劃中';
+  document.getElementById('f-status').value='進行中';
+  document.getElementById('modal-delete').hidden=true;
+  document.getElementById('modal-info').textContent='';
+  document.getElementById('todo-src').textContent='';
+  renderTodos(); document.getElementById('modal').classList.add('open');
+}
+function openEdit(id) {
+  const c = cases.find(x=>x.id===id); if (!c) return;
+  editingId=id; editingProjectId=id;
+  modalTodos = JSON.parse(JSON.stringify(c.todos||[]));
+  document.getElementById('modal-title').textContent=c.id;
+  document.getElementById('f-id').value=c.id;
+  document.getElementById('f-name').value=c.name;
+  document.getElementById('f-phase').value=c.phase;
+  document.getElementById('f-owner').value=c.owner||'';
+  document.getElementById('f-due').value=c.due||'';
+  document.getElementById('f-status').value=c.status||'進行中';
+  document.getElementById('modal-delete').hidden=false;
+  document.getElementById('todo-src').textContent='（來自 Google Sheets）';
+  document.getElementById('modal-info').textContent='勾選待辦將同步更新 Sheets';
+  renderTodos(); document.getElementById('modal').classList.add('open');
+}
+function closeModal(){ document.getElementById('modal').classList.remove('open'); document.getElementById('todo-input').value=''; }
+
+function renderTodos(){
+  document.getElementById('todo-list').innerHTML = modalTodos.map((t,i)=>`
+    <div class="todo-row">
+      <input type="checkbox" id="tc${i}" ${t.done?'checked':''} onchange="toggleTodo(${i})">
+      <span class="todo-text ${t.done?'done':''}">${t.text}</span>
+      <button class="btn-icon todo-del" onclick="removeTodo(${i})" type="button">×</button>
+    </div>`).join('');
+}
+function toggleTodo(i){
+  modalTodos[i].done=!modalTodos[i].done; renderTodos();
+  const tid = modalTodos[i].taskId;
+  if (tid) writeTaskDone(tid, modalTodos[i].done).then(()=>saveCache()).catch(()=>toast('勾選同步失敗'));
+}
+function removeTodo(i){ modalTodos.splice(i,1); renderTodos(); }
+
+document.getElementById('todo-add-btn').addEventListener('click',()=>addTodo());
+document.getElementById('todo-input').addEventListener('keydown',e=>{if(e.key==='Enter'){e.preventDefault();addTodo();}});
+function addTodo(){
+  const v=document.getElementById('todo-input').value.trim(); if(!v) return;
+  modalTodos.push({text:v,done:false}); document.getElementById('todo-input').value=''; renderTodos();
+  if(editingProjectId) writeNewTask(editingProjectId,v).then(()=>{toast('待辦已新增');saveCache();}).catch(()=>toast('新增失敗，僅暫存'));
+}
+
+document.getElementById('modal-save').addEventListener('click', async ()=>{
+  const id=document.getElementById('f-id').value.trim(), name=document.getElementById('f-name').value.trim();
+  if(!id||!name){ toast('請填寫案號與案名'); return; }
+  const newStatus=document.getElementById('f-status').value;
+  const btn=document.getElementById('modal-save');
+  btn.textContent='同步中…'; btn.disabled=true;
+  try {
+    if (editingId) {
+      await writeProjectStatus(id, newStatus);
+      const c=cases.find(x=>x.id===id);
+      if(c){ c.status=newStatus; c.owner=document.getElementById('f-owner').value.trim(); }
+      toast('已同步到 Google Sheets');
+    } else {
+      cases.push({id,name,phase:document.getElementById('f-phase').value,
+        owner:document.getElementById('f-owner').value.trim(),
+        due:document.getElementById('f-due').value,status:newStatus,todos:[...modalTodos]});
+      toast('已暫存（新增案件請在 wd-progress 建立）');
+    }
+    saveCache(); closeModal(); render();
+  } catch(e) { toast('同步失敗，已暫存'); closeModal(); render(); }
+  finally { btn.textContent='儲存並同步'; btn.disabled=false; }
+});
+
+document.getElementById('modal-delete').addEventListener('click',()=>{
+  if(!confirm(`確定移除「${editingId}」？`)) return;
+  cases=cases.filter(c=>c.id!==editingId);
+  saveCache(); closeModal(); render(); toast('已移除');
+});
+
+document.getElementById('new-btn').addEventListener('click',openNew);
+document.getElementById('modal-close').addEventListener('click',closeModal);
+document.getElementById('modal').addEventListener('click',e=>{if(e.target===e.currentTarget)closeModal();});
+document.getElementById('sync-btn').addEventListener('click',()=>syncFromGAS(false));
+
+(()=>{ let t=''; try{t=localStorage.getItem(THEME_KEY)||'';}catch(e){} if(t)document.documentElement.setAttribute('data-theme',t); })();
+document.getElementById('theme-btn').addEventListener('click',()=>{
+  const cur=document.documentElement.getAttribute('data-theme');
+  const next=cur==='light'?'dark':'light';
+  document.documentElement.setAttribute('data-theme',next);
+  try{localStorage.setItem(THEME_KEY,next);}catch(e){}
+});
+
+loadCache();
+if(cases.length) render();
+syncFromGAS(cases.length > 0);
+setInterval(()=>syncFromGAS(true), 5*60*1000);
+</script>
+</body>
+</html>
