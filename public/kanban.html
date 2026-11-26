@@ -5,10 +5,13 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="theme-color" content="#111111">
 <meta name="apple-mobile-web-app-capable" content="yes">
-<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
 <meta name="apple-mobile-web-app-title" content="WD 看板">
 <title>何為設計 進度看板</title>
 <link rel="manifest" href="/kanban-manifest.json">
+<link rel="icon" type="image/png" href="/kanban-icon-192.png">
+<link rel="apple-touch-icon" href="/kanban-apple-touch-icon.png">
 <style>
 :root{
   --bg:#111; --surface:#1c1c1c; --sunk:#161616; --border:#2e2e2e; --fg:#e8e8e8; --muted:#8c8c8c;
@@ -160,14 +163,28 @@ input[type=checkbox]{width:16px;height:16px;accent-color:var(--ok);flex-shrink:0
   .sync{max-width:96px}
   .logo{letter-spacing:.08em}
 }
+/* 窄螢幕：縮短標誌文字，保留儲存狀態的顯示空間 */
+@media (max-width:430px){
+  header{padding-left:12px;padding-right:12px;gap:8px}
+  .logo span{display:none}
+  .hdr-r{gap:4px}
+}
+/* 觸控裝置：輸入框 16px 避免 iPhone 自動放大，加大點擊範圍 */
+@media (pointer:coarse){
+  .field input,.field select,.field textarea,.inline,.ms input[type=text]{font-size:16px}
+  input[type=checkbox]{width:20px;height:20px}
+  .btn,.chip,.tab{min-height:36px}
+  .x{min-width:36px;min-height:36px}
+}
 </style>
 </head>
 <body>
 
 <header>
-  <div class="logo"><strong>WHATIS</strong> DESIGN</div>
+  <div class="logo"><strong>WHATIS</strong><span> DESIGN</span></div>
   <div class="hdr-r">
     <span class="sync" id="sync-status" aria-live="polite"></span>
+    <button class="btn" id="install-btn" data-act="install" hidden>安裝</button>
     <button class="btn-icon" data-act="sync" title="立即同步" aria-label="立即同步">↻</button>
     <button class="btn-icon" data-act="theme" title="切換主題" aria-label="切換主題">◑</button>
     <button class="btn primary" data-act="new-project">＋ 新增</button>
@@ -378,7 +395,7 @@ async function sync(manual){
   });
   saveCache();
   syncing = false;
-  syncError = failed.length ? `${failed.join('、')} 同步失敗` : '';
+  syncError = !navigator.onLine ? '離線中' : failed.length ? `${failed.join('、')} 同步失敗` : '';
   if (manual) toast(failed.length ? '部分資料同步失敗，保留快取內容' : '資料已更新');
   renderSoft(); renderStatus();
 }
@@ -957,6 +974,13 @@ const actions = {
     const next = cur === 'light' ? 'dark' : 'light';
     document.documentElement.setAttribute('data-theme', next);
     try { localStorage.setItem(THEME_KEY, next); } catch(e) {}
+    applyThemeColor();
+  },
+  install: async () => {
+    if (installPrompt){
+      const p = installPrompt; installPrompt = null; $('#install-btn').hidden = true;
+      p.prompt(); await p.userChoice;
+    } else ask({title:'安裝到主畫面', body:'1. 請用 Safari 開啟此頁（LINE 內建瀏覽器無法安裝）\n2. 點「分享」按鈕\n3. 選擇「加入主畫面」\n4. 點「新增」', ok:'知道了', cancel:null});
   },
   retry: async () => { blocked = ''; renderStatus(); await sync(false); pump(); },
   discard: async () => {
@@ -1063,8 +1087,25 @@ addEventListener('beforeunload', e => { if (queue.length || ui.ms){ e.preventDef
 document.addEventListener('visibilitychange', () => { if (!document.hidden) sync(false); });
 addEventListener('online', () => { if (blocked) actions.retry(); else sync(false); });
 
+// ═══ App 安裝與外觀 ═════════════════════════════════════════
+function applyThemeColor(){
+  const bg = getComputedStyle(document.documentElement).getPropertyValue('--bg').trim();
+  $('meta[name="theme-color"]').content = bg;
+}
+let installPrompt = null;
+const isStandalone = () => matchMedia('(display-mode: standalone)').matches || navigator.standalone === true;
+const isIOS = /iPad|iPhone|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+addEventListener('beforeinstallprompt', e => { e.preventDefault(); installPrompt = e; $('#install-btn').hidden = false; });
+addEventListener('appinstalled', () => { installPrompt = null; $('#install-btn').hidden = true; });
+addEventListener('offline', () => { syncError = '離線中'; renderStatus(); });
+matchMedia('(prefers-color-scheme: light)').addEventListener?.('change', applyThemeColor);
+if (isIOS && !isStandalone()) $('#install-btn').hidden = false;
+if ('serviceWorker' in navigator)
+  navigator.serviceWorker.register('/kanban-sw.js', {scope:'/kanban.html'}).catch(e => console.warn('SW 註冊失敗', e));
+
 // ═══ 啟動 ═══════════════════════════════════════════════════
 try { const t = localStorage.getItem(THEME_KEY); if (t) document.documentElement.setAttribute('data-theme', t); } catch(e) {}
+applyThemeColor();
 loadCache();
 route();
 sync(false);

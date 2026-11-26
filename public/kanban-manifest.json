@@ -1,18 +1,33 @@
 {
+  "id": "/kanban.html",
   "name": "何為設計 進度看板",
   "short_name": "WD 看板",
   "description": "何為設計案件進度追蹤看板",
+  "lang": "zh-Hant",
   "start_url": "/kanban.html",
+  "scope": "/kanban.html",
   "display": "standalone",
-  "background_color": "#111111",
-  "theme_color": "#111111",
+  "background_color": "#ffffff",
+  "theme_color": "#f5f5f5",
   "orientation": "any",
   "icons": [
     {
-      "src": "/logo.jpg",
-      "sizes": "any",
-      "type": "image/jpeg",
-      "purpose": "any maskable"
+      "src": "/kanban-icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/kanban-icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/kanban-icon-maskable-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "maskable"
     }
   ]
 }
