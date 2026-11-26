@@ -36,11 +36,37 @@ async function deleteImage(fileId){
   }
 }
 
-async function sheetGet(s){const r=await fetch(`${GAS_URL}?sheet=${encodeURIComponent(s)}`);if(!r.ok)throw new Error(r.status);return r.json();}
-async function sheetPut(s,v){const r=await fetch(GAS_URL,{method:"POST",headers:{"Content-Type":"text/plain"},body:JSON.stringify({sheet:s,values:v})});if(!r.ok)throw new Error(r.status);return r.json();}
+async function gasFetch(url,options){
+  const ctrl=new AbortController(),timer=setTimeout(()=>ctrl.abort(),90000);
+  try{
+    const r=await fetch(url,{...options,signal:ctrl.signal});
+    if(!r.ok)throw new Error(`連線失敗（${r.status}）`);
+    const text=await r.text();
+    try{return JSON.parse(text);}catch(e){throw new Error("Apps Script 回傳格式錯誤");}
+  }catch(e){
+    if(e.name==="AbortError")throw new Error("連線逾時");
+    throw e;
+  }finally{clearTimeout(timer);}
+}
+async function sheetGet(s){return gasFetch(`${GAS_URL}?sheet=${encodeURIComponent(s)}&_=${Date.now()}`,{cache:"no-store"});}
+async function sheetPut(s,v){
+  const res=await gasFetch(GAS_URL,{method:"POST",headers:{"Content-Type":"text/plain"},body:JSON.stringify({sheet:s,values:v})});
+  if(res&&(res.success===false||res.error))throw new Error(String(res.error||"寫入失敗"));
+  return res;
+}
+// strict=false 時，選用工作表讀取失敗只略過（不會以空白覆蓋）
+async function readSheets(names,strict){
+  const out={};
+  await Promise.all(names.map(async s=>{
+    try{out[s]=checkSheet(s,await sheetGet(s));}
+    catch(e){if(strict||!OPTIONAL_SHEETS.includes(s))throw e;console.warn(e);}
+  }));
+  return out;
+}
 
 // ─── 資料轉換 ─────────────────────────────────────────────────
 const sliceDate = s => s ? s.toString().slice(0,10) : "";
+const toId = v => Number.isFinite(Number(v)) ? Number(v) : String(v);
 
 function rowsToProjects(pRows,tRows,rRows){
   const tasks=rowsToTasks(tRows), repairs=rowsToRepairs(rRows);
@@ -63,7 +89,7 @@ function rowsToTasks(rows){
   const imagesIdx=header.findIndex(h=>h==="images");
 
   return rows.slice(1).filter(r=>r[0]).map(r=>({
-    id:Number(r[0]), projectId:r[1]||"", name:r[2]||"",
+    id:toId(r[0]), projectId:r[1]||"", name:r[2]||"",
     // 相容：owner 舊格式（單一字串）或 owners 新格式（逗號分隔）
     owners:r[ownerIdx>=0?ownerIdx:3]?r[ownerIdx>=0?ownerIdx:3].split(",").map(s=>s.trim()).filter(Boolean):[],
     due:sliceDate(r[4]), done:r[5]==="TRUE"||r[5]===true, note:r[6]||"",
@@ -75,7 +101,7 @@ function rowsToTasks(rows){
 }
 function rowsToRepairs(rows){
   return rows.slice(1).filter(r=>r[0]).map(r=>({
-    id:Number(r[0]), projectId:r[1]||"", desc:r[2]||"", status:r[3]||"待安排", note:r[4]||"",
+    id:toId(r[0]), projectId:r[1]||"", desc:r[2]||"", status:r[3]||"待安排", note:r[4]||"",
     assignedDate:sliceDate(r[5]), owner:r[6]||"",
   }));
 }
@@ -94,12 +120,313 @@ function repairsToRows(projects){
   const h=["id","projectId","desc","status","note","assignedDate","owner"];
   return[h,...projects.flatMap(p=>(p.repairs||[]).map(r=>[r.id,p.id,r.desc,r.status,r.note||"",r.assignedDate||"",r.owner||""]))];
 }
+function rowsToCustomRepairs(rows){
+  return rows.slice(1).filter(r=>r[0]).map(r=>({id:toId(r[0]),desc:r[1]||"",status:r[2]||"待安排",note:r[3]||"",assignedDate:r[4]||"",owner:r[5]||"",customProjectName:r[6]||""}));
+}
+function rowsToAdminTasks(rows){
+  return rows.slice(1).filter(r=>r[0]).map(r=>({
+    id:toId(r[0]),name:r[1]||"",
+    owners:r[2]?r[2].split(",").map(s=>s.trim()).filter(Boolean):[],
+    due:sliceDate(r[3]),done:r[4]==="TRUE"||r[4]===true,
+    note:r[5]||"",updatedAt:r[6]||"",
+  }));
+}
+function customRepairsToRows(list){
+  return[["id","desc","status","note","assignedDate","owner","customProjectName"],...list.map(r=>[r.id,r.desc,r.status,r.note||"",r.assignedDate||"",r.owner||"",r.customProjectName||""])];
+}
+function adminTasksToRows(list){
+  return[["id","name","owners","due","done","note","updatedAt"],...list.map(t=>[t.id,t.name,(t.owners||[]).join(","),t.due||"",t.done?"TRUE":"FALSE",t.note||"",t.updatedAt||""])];
+}
 function membersToRows(members){return[["name","active"],...members.map(m=>[m,"TRUE"])];}
 function templatesToRows(templates){return[["name","tasks"],...templates.map(t=>[t.name,JSON.stringify(t.tasks)])];}
 
 // ─── 預設里程碑 ───────────────────────────────────────────────
 function defaultDesignMS(){return[{id:1,label:"簽約",done:false},{id:2,label:"初步設計完成",done:false},{id:3,label:"細部設計完成",done:false},{id:4,label:"總體設計完成",done:false}];}
 function defaultConstructionMS(){return[{id:1,label:"簽約",done:false},{id:2,label:"基礎工程進場",done:false},{id:3,label:"結構工程進場",done:false},{id:4,label:"細部工程進場",done:false},{id:5,label:"完工",done:false}];}
+
+// ═══ 同步引擎（開始）════════════════════════════════════════════
+// 原則：只把「我實際改過的內容」套用到 Google Sheets 最新資料上，未改過的儲存格一律保留遠端原值。
+//   base = 最後一次確認的工作表內容；mine = 目前畫面；theirs = 寫入前重新讀取的最新資料
+const SHEET_HEADERS={
+  Projects:["id","name","type","status","client","start","end","members","archived","clientDetail","milestones","template"],
+  Tasks:["id","projectId","name","owners","due","done","note","category","subtasks","updatedAt","images"],
+  Repairs:["id","projectId","desc","status","note","assignedDate","owner"],
+  Members:["name","active"],
+  Templates:["name","tasks"],
+  CustomRepairs:["id","desc","status","note","assignedDate","owner","customProjectName"],
+  AdminTasks:["id","name","owners","due","done","note","updatedAt"],
+};
+const ALL_SHEETS=Object.keys(SHEET_HEADERS);
+const CASE_SHEETS=["Projects","Tasks","Repairs"]; // 案件相關工作表需一起讀取
+const OPTIONAL_SHEETS=["Templates","CustomRepairs","AdminTasks"];
+const SHEET_KEYS={Projects:["id"],Tasks:["projectId","id"],Repairs:["projectId","id"],Members:["name"],Templates:["name"],CustomRepairs:["id"],AdminTasks:["id"]};
+const SHEET_REQUIRED={Projects:["id","name"],Tasks:["id","projectId","name"],Repairs:["id","projectId"],Members:["name"],Templates:["name"],CustomRepairs:["id"],AdminTasks:["id"]};
+const JSON_COLS=["milestones","subtasks","images","tasks"];
+const SET_COLS=["members","owners"];
+
+const cellStr=v=>v===null||v===undefined?"":String(v);
+const normId=v=>{const s=cellStr(v).trim();return s!==""&&Number.isFinite(Number(s))?String(Number(s)):s;};
+const colAt=(header,col)=>{const i=header.indexOf(col);return i>=0?i:(col==="owners"?header.indexOf("owner"):-1);};
+const stable=v=>JSON.stringify(v,(k,x)=>x&&typeof x==="object"&&!Array.isArray(x)?Object.keys(x).sort().reduce((o,key)=>{o[key]=x[key];return o;},{}):x);
+const same=(a,b)=>stable(a)===stable(b);
+function readJson(s){if(cellStr(s).trim()==="")return{ok:true,value:undefined};try{return{ok:true,value:JSON.parse(s)};}catch(e){return{ok:false};}}
+function normCell(col,v){
+  if(JSON_COLS.includes(col)){const j=readJson(v);return j.ok?stable(j.value)||"":cellStr(v);}
+  if(SET_COLS.includes(col))return cellStr(v).split(",").map(s=>s.trim()).filter(Boolean).sort().join(",");
+  return cellStr(v);
+}
+
+// 依表頭名稱整理欄位順序（缺少的欄位補空字串）
+function alignRows(sheet,rows){
+  const cols=SHEET_HEADERS[sheet];
+  if(!rows||!rows.length)return[cols];
+  const header=rows[0].map(cellStr);
+  const idx=cols.map((c,i)=>{const j=colAt(header,c);return j>=0?j:(header[i]===""?i:-1);});
+  return[cols,...rows.slice(1).map(r=>idx.map(j=>j>=0?(r[j]??""):""))];
+}
+// 驗證讀取結果；格式不符時中止，避免以錯誤資料覆寫工作表
+function checkSheet(sheet,rows){
+  if(!Array.isArray(rows)||!rows.every(Array.isArray))throw new Error(`${sheet} 讀取結果格式錯誤`);
+  const empty=!rows.length||(rows.length===1&&rows[0].every(c=>cellStr(c)===""));
+  if(empty){if(OPTIONAL_SHEETS.includes(sheet))return[];throw new Error(`${sheet} 讀取結果為空白`);}
+  const original=rows[0].map(cellStr);
+  // 空白表頭依欄位位置補上名稱，讓讀取與寫入對應到同一欄
+  const header=original.map((c,i)=>{const name=SHEET_HEADERS[sheet][i];return c===""&&name&&!original.includes(name)?name:c;});
+  if(!SHEET_REQUIRED[sheet].every(c=>header.includes(c)))throw new Error(`${sheet} 讀取結果欄位不符`);
+  return[header,...rows.slice(1)];
+}
+const dataCount=rows=>(rows||[]).slice(1).filter(r=>cellStr(r[0])!=="").length;
+// 僅檢查核心工作表；修繕、行政任務等筆數少，全部刪除屬正常操作
+const GUARDED_SHEETS=["Projects","Tasks","Members"];
+function isShrunk(sheet,before,after){const a=dataCount(before),b=dataCount(after);return GUARDED_SHEETS.includes(sheet)&&((a>=3&&b===0)||(a>=6&&b<a/2));}
+
+function indexRows(sheet,rows){
+  const header=(rows&&rows[0]?rows[0]:SHEET_HEADERS[sheet]).map(cellStr);
+  const map=new Map(),seen={};
+  (rows||[]).slice(1).forEach(r=>{
+    if(cellStr(r[0])==="")return;
+    const obj={};SHEET_HEADERS[sheet].forEach(c=>{const i=colAt(header,c);obj[c]=i>=0?cellStr(r[i]):"";});
+    let key=SHEET_KEYS[sheet].map(c=>c==="id"?normId(obj[c]):obj[c]).join("\u0001");
+    seen[key]=(seen[key]||0)+1;if(seen[key]>1)key+=`\u0001#${seen[key]}`;
+    map.set(key,{obj,row:r});
+  });
+  return{header,map};
+}
+const rowSame=(a,b)=>Object.keys(a).every(c=>c==="updatedAt"||normCell(c,a[c])===normCell(c,b[c]));
+
+// 子任務、圖片、里程碑等巢狀資料的三方合併（依 id 比對）
+const itemId=x=>x&&typeof x==="object"?(x.id??x.fileId):undefined;
+const isIdList=v=>Array.isArray(v)&&v.every(x=>itemId(x)!==undefined);
+const isPlain=v=>!!v&&typeof v==="object"&&!Array.isArray(v);
+function merge3(base,mine,theirs,prefer){
+  if(same(mine,base))return{value:theirs,conflict:false};
+  if(same(theirs,base)||same(mine,theirs))return{value:mine,conflict:false};
+  const pick={value:prefer==="mine"?mine:theirs,conflict:true};
+  const asList=v=>v===undefined?[]:v;
+  if([base,mine,theirs].every(v=>isIdList(asList(v)))){
+    const toMap=v=>new Map(asList(v).map(x=>[String(itemId(x)),x]));
+    const B=toMap(base),M=toMap(mine),T=toMap(theirs),out=new Map();let conflict=false;
+    new Set([...T.keys(),...M.keys()]).forEach(k=>{
+      const r=merge3(B.get(k),M.get(k),T.get(k),prefer);
+      conflict=conflict||r.conflict;if(r.value!==undefined)out.set(k,r.value);
+    });
+    let order=[...T.keys()].filter(k=>out.has(k));
+    const seqB=[...B.keys()].filter(k=>M.has(k)),seqM=[...M.keys()].filter(k=>B.has(k));
+    if(!same(seqB,seqM)){const moved=[...M.keys()].filter(k=>order.includes(k));let n=0;order=order.map(k=>M.has(k)?moved[n++]:k);}
+    [...M.keys()].forEach(k=>{if(out.has(k)&&!order.includes(k))order.push(k);});
+    return{value:order.map(k=>out.get(k)),conflict};
+  }
+  if(isPlain(mine)&&isPlain(theirs)&&(base===undefined||isPlain(base))){
+    const out={};let conflict=false;
+    new Set([...Object.keys(theirs),...Object.keys(mine)]).forEach(k=>{
+      const r=merge3(base?.[k],mine[k],theirs[k],prefer);
+      conflict=conflict||r.conflict;if(r.value!==undefined)out[k]=r.value;
+    });
+    return{value:out,conflict};
+  }
+  return pick;
+}
+
+const changedCols=(a,b)=>Object.keys(b).filter(c=>c!=="updatedAt"&&normCell(c,a[c])!==normCell(c,b[c]));
+function orderChanged(o,m){
+  const a=[...o.map.keys()].filter(k=>m.map.has(k)),b=[...m.map.keys()].filter(k=>o.map.has(k));
+  return a.some((k,i)=>k!==b[i]);
+}
+function isSheetDirty(sheet,orig,mine){
+  const o=indexRows(sheet,orig),m=indexRows(sheet,mine);
+  if(o.map.size!==m.map.size)return true;
+  for(const[k,v]of m.map){const p=o.map.get(k);if(!p||changedCols(p.obj,v.obj).length)return true;}
+  return orderChanged(o,m);
+}
+const dirtySheets=(orig,mine)=>ALL_SHEETS.filter(s=>isSheetDirty(s,orig[s],mine[s]));
+
+// 單一工作表合併：回傳要寫回的內容（以最新原始資料 raw 為底）與衝突清單
+function mergeSheet(sheet,orig,mine,theirs,raw){
+  const o=indexRows(sheet,orig),m=indexRows(sheet,mine),t=indexRows(sheet,theirs);
+  const src=raw&&raw.length?raw:[SHEET_HEADERS[sheet]];
+  const rawIdx=indexRows(sheet,src);
+  const header=src[0].map(cellStr);
+  const rows=src.slice(1).map(r=>[...r]);
+  const rowOf=new Map([...rawIdx.map].map(([k,v])=>[k,rows[src.indexOf(v.row)-1]]));
+  const removed=new Set(),conflicts=[];
+  const setCell=(row,col,val)=>{
+    let i=colAt(header,col);
+    if(i<0){header.push(col);i=header.length-1;}
+    while(row.length<header.length)row.push("");
+    row[i]=val;
+  };
+  const append=(key,obj)=>{const row=header.map(()=>"");SHEET_HEADERS[sheet].forEach(c=>setCell(row,c,obj[c]));rows.push(row);rowOf.set(key,row);};
+  new Set([...o.map.keys(),...m.map.keys()]).forEach(key=>{
+    const O=o.map.get(key)?.obj,M=m.map.get(key)?.obj,T=t.map.get(key)?.obj;
+    const add=(type,extra)=>conflicts.push({sheet,key,type,orig:O,mine:M,theirs:T,...extra});
+    if(O&&!M){ // 我刪除
+      if(!T)return;
+      if(rowSame(O,T))removed.add(rowOf.get(key));else add("deletedByMe");
+    }else if(!O){ // 我新增
+      if(!T){const row=rowOf.get(key);if(row)SHEET_HEADERS[sheet].forEach(c=>setCell(row,c,M[c]));else append(key,M);}
+      else if(!rowSame(M,T))add("exists");
+    }else{ // 我修改
+      const cols=changedCols(O,M);
+      if(!cols.length)return;
+      const row=rowOf.get(key);
+      if(!T||!row){add("deletedByThem");return;}
+      const clash=[];let applied=false;
+      cols.forEach(c=>{
+        if(normCell(c,M[c])===normCell(c,T[c]))return;
+        const rawVal=row[colAt(header,c)];
+        if(JSON_COLS.includes(c)){
+          if(!readJson(rawVal).ok){add("broken",{cols:[c]});return;}
+          const[b,mi,th]=[O[c],M[c],T[c]].map(v=>readJson(v).value);
+          const keep=merge3(b,mi,th,"theirs");
+          if(!same(keep.value,th)){setCell(row,c,JSON.stringify(keep.value));applied=true;}
+          if(keep.conflict)clash.push(c);
+        }else if(normCell(c,T[c])===normCell(c,O[c])){setCell(row,c,M[c]);applied=true;}
+        else clash.push(c);
+      });
+      if(applied&&SHEET_HEADERS[sheet].includes("updatedAt"))setCell(row,"updatedAt",M.updatedAt>T.updatedAt?M.updatedAt:T.updatedAt);
+      if(clash.length)add("field",{cols:clash});
+    }
+  });
+  let out=rows.filter(r=>!removed.has(r));
+  if(orderChanged(o,m)){ // 套用我的拖曳排序
+    const wanted=[...m.map.keys()].map(k=>rowOf.get(k)).filter(r=>r&&!removed.has(r));
+    const slots=new Set(wanted);let n=0;
+    out=out.map(r=>slots.has(r)?wanted[n++]:r);
+  }
+  return{rows:[header,...out.map(r=>{const c=[...r];while(c.length<header.length)c.push("");return c;})],conflicts};
+}
+
+const caseId=(sheet,obj)=>sheet==="Projects"?obj.id:obj.projectId;
+function caseRows(tables,pid){
+  const out={};
+  CASE_SHEETS.forEach(s=>{out[s]=[...indexRows(s,tables[s]).map].filter(([,v])=>caseId(s,v.obj)===pid);});
+  return out;
+}
+function replaceCase(tables,pid,source){
+  CASE_SHEETS.forEach(s=>{
+    const keep=(tables[s]||[SHEET_HEADERS[s]]).slice(1).filter(r=>cellStr(r[s==="Projects"?0:1])!==pid);
+    const add=source?(source[s]||[]).slice(1).filter(r=>cellStr(r[s==="Projects"?0:1])===pid):[];
+    tables[s]=[SHEET_HEADERS[s],...keep,...add];
+  });
+}
+// 案件層級衝突：整案處理，避免只刪掉或只寫入一部分
+function guardCases(orig,mine,theirs){
+  const adj={...mine},conflicts=[];
+  const ids=t=>new Set([...indexRows("Projects",t.Projects).map.values()].map(v=>v.obj.id));
+  const O=ids(orig),M=ids(mine),T=ids(theirs);
+  const touched=(from,to,pid)=>CASE_SHEETS.some(s=>{
+    const a=new Map(caseRows(from,pid)[s]);
+    return caseRows(to,pid)[s].some(([k,v])=>!a.has(k)||!rowSame(a.get(k).obj,v.obj));
+  });
+  const pack=(tables,pid)=>{const t={};replaceCase(t,pid,tables);return t;};
+  const projectOf=(tables,pid)=>[...indexRows("Projects",tables.Projects).map.values()].find(v=>v.obj.id===pid)?.obj;
+  const nameOf=(tables,pid)=>projectOf(tables,pid)?.name||pid;
+  new Set([...O,...M]).forEach(pid=>{
+    if(O.has(pid)&&!M.has(pid)&&T.has(pid)&&touched(orig,theirs,pid)){
+      replaceCase(adj,pid,orig);
+      conflicts.push({sheet:"Projects",type:"caseDeleteBlocked",pid,name:nameOf(theirs,pid)});
+    }else if(O.has(pid)&&M.has(pid)&&!T.has(pid)&&(touched(orig,mine,pid))){
+      conflicts.push({sheet:"Projects",type:"caseGone",pid,name:nameOf(mine,pid),pack:pack(mine,pid)});
+      replaceCase(adj,pid,orig);
+    }else if(!O.has(pid)&&M.has(pid)&&T.has(pid)&&!rowSame(projectOf(mine,pid),projectOf(theirs,pid))){
+      conflicts.push({sheet:"Projects",type:"caseIdTaken",pid,name:nameOf(mine,pid),pack:pack(mine,pid)});
+      replaceCase(adj,pid,null);
+    }
+  });
+  return{adj,conflicts};
+}
+function planMerge(sheets,orig,mine,theirs,raw){
+  const hasCases=sheets.some(s=>CASE_SHEETS.includes(s));
+  const{adj,conflicts}=hasCases?guardCases(orig,mine,theirs):{adj:mine,conflicts:[]};
+  const rows={},all=[...conflicts];
+  sheets.forEach(s=>{const r=mergeSheet(s,orig[s],adj[s],theirs[s],raw[s]);rows[s]=r.rows;all.push(...r.conflicts);});
+  return{rows,conflicts:all};
+}
+
+// 使用者在衝突視窗選擇「保留我的版本」時，套用到目前畫面
+function applyMine(tables,c,now){
+  const next={...tables};
+  if(c.type==="caseDeleteBlocked"){replaceCase(next,c.pid,null);return next;}
+  if(c.type==="caseGone"){replaceCase(next,c.pid,c.pack);return next;}
+  if(c.type==="caseIdTaken"){
+    const used=new Set([...indexRows("Projects",tables.Projects).map.values()].map(v=>v.obj.id));
+    let id=c.pid;
+    while(used.has(id))id=/\d+$/.test(id)?id.replace(/\d+$/,n=>String(Number(n)+1).padStart(n.length,"0")):`${id}-2`;
+    CASE_SHEETS.forEach(s=>{
+      const col=s==="Projects"?0:1;
+      const moved=c.pack[s].slice(1).map(r=>r.map((v,i)=>i===col?id:v));
+      next[s]=[...(next[s]||[SHEET_HEADERS[s]]),...moved];
+    });
+    return next;
+  }
+  const s=c.sheet,cols=SHEET_HEADERS[s];
+  const list=[...indexRows(s,tables[s]).map];
+  const objToRow=obj=>cols.map(col=>obj[col]??"");
+  let rows=list.map(([,v])=>v.row);
+  const at=list.findIndex(([k])=>k===c.key);
+  if(c.type==="deletedByMe"){if(at>=0)rows.splice(at,1);}
+  else if(c.type==="deletedByThem"){if(at<0)rows.push(objToRow(c.mine));}
+  else if(c.type==="field"||c.type==="exists"){
+    if(at<0)rows.push(objToRow(c.mine));
+    else{
+      const current=list[at][1].obj,values={};
+      (c.type==="field"?c.cols:cols).forEach(col=>{
+        // 巢狀資料只覆蓋衝突項目，保留對方新增的其他內容
+        values[col]=c.type==="field"&&JSON_COLS.includes(col)
+          ?JSON.stringify(merge3(readJson(c.orig[col]).value,readJson(c.mine[col]).value,readJson(current[col]).value,"mine").value)
+          :c.mine[col];
+      });
+      rows[at]=objToRow({...current,...values,...(cols.includes("updatedAt")?{updatedAt:now}:{})});
+    }
+  }
+  next[s]=[cols,...rows];
+  return next;
+}
+// 寫入前後內容是否不同
+function isSheetChanged(before,after){
+  const text=rows=>stable((rows||[]).map(r=>r.map(cellStr)));
+  if(!before?.length&&after.length<=1)return false;
+  return text(before)!==text(after);
+}
+// 畫面狀態 ⇄ 工作表
+function buildState(tables){
+  const a=s=>alignRows(s,tables[s]);
+  return{
+    projects:rowsToProjects(a("Projects"),a("Tasks"),a("Repairs")),
+    members:rowsToMembers(a("Members")),
+    templates:rowsToTemplates(a("Templates")),
+    customRepairs:rowsToCustomRepairs(a("CustomRepairs")),
+    adminTasks:rowsToAdminTasks(a("AdminTasks")),
+  };
+}
+function serializeState(s){
+  return{
+    Projects:projectsToRows(s.projects),Tasks:tasksToRows(s.projects),Repairs:repairsToRows(s.projects),
+    Members:membersToRows(s.members),Templates:templatesToRows(s.templates),
+    CustomRepairs:customRepairsToRows(s.customRepairs),AdminTasks:adminTasksToRows(s.adminTasks),
+  };
+}
+// ═══ 同步引擎（結束）════════════════════════════════════════════
 
 // ─── 色彩系統 ─────────────────────────────────────────────────
 function buildColors(hex){
@@ -151,12 +478,14 @@ function Field({label,children}){return(<div><div style={{fontSize:9,color:C.ink
 function Modal({title,onClose,children,wide}){
   return(<div style={{position:"fixed",inset:0,background:"rgba(0,0,0,0.35)",zIndex:100,display:"flex",alignItems:"center",justifyContent:"center",padding:16}}><div style={{background:C.bgRaised,border:`1px solid ${C.border}`,borderRadius:8,width:"100%",maxWidth:wide?640:480,maxHeight:"88vh",overflow:"auto",boxShadow:"0 8px 32px rgba(0,0,0,0.18)"}}><div style={{display:"flex",justifyContent:"space-between",alignItems:"center",padding:"14px 20px",borderBottom:`1px solid ${C.border}`,position:"sticky",top:0,background:C.bgRaised,zIndex:1}}><span style={{fontSize:13,color:C.ink,fontWeight:500}}>{title}</span><button onClick={onClose} style={{background:"none",border:"none",color:C.inkFaint,cursor:"pointer",fontSize:18,padding:"2px 6px"}}>×</button></div><div style={{padding:"18px 20px"}}>{children}</div></div></div>);
 }
-function SavingBadge({saving,error,syncing}){
+function SavingBadge({saving,error,syncing,onRetry}){
   if(!saving&&!error&&!syncing)return null;
+  const failed=error&&!saving;
   return(
-    <div style={{position:"fixed",bottom:16,right:16,padding:"7px 12px",background:error?C.warn:C.accent,color:C.accentText,borderRadius:4,fontSize:11,zIndex:50,boxShadow:"0 2px 8px rgba(0,0,0,0.2)",display:"flex",alignItems:"center",gap:6}}>
-      {syncing&&!saving&&<span style={{width:6,height:6,borderRadius:"50%",background:C.accentText,opacity:0.7,display:"inline-block"}}/>}
-      {error?"儲存失敗":saving?"儲存中…":"同步中"}
+    <div style={{position:"fixed",bottom:16,right:16,maxWidth:"calc(100vw - 32px)",padding:"7px 12px",background:failed?C.warn:C.accent,color:C.accentText,borderRadius:4,fontSize:11,zIndex:200,boxShadow:"0 2px 8px rgba(0,0,0,0.2)",display:"flex",alignItems:"center",gap:8}}>
+      {syncing&&!saving&&!failed&&<span style={{width:6,height:6,borderRadius:"50%",background:C.accentText,opacity:0.7,display:"inline-block"}}/>}
+      <span>{failed?`尚未同步：${error}`:saving?"儲存中…":"同步中"}</span>
+      {failed&&<button onClick={onRetry} style={{...bSt("transparent",C.accentText,C.accentText),padding:"2px 10px",fontSize:11,flexShrink:0}}>重試</button>}
     </div>
   );
 }
@@ -193,13 +522,14 @@ function MilestonePanel({milestones,onChange}){
   const[editing,setEditing]=useState(false);
   const[local,setLocal]=useState(JSON.parse(JSON.stringify(milestones)));
   const msKey=JSON.stringify(milestones);
+  const startRef=useRef(milestones); // 本次變更的起點
   useEffect(()=>{
     if(!editing)setLocal(JSON.parse(JSON.stringify(milestones)));
   },[msKey]);
 
   function toggleMS(type,id){
     const next={...local,[type]:local[type].map(m=>m.id===id?{...m,done:!m.done}:m)};
-    setLocal(next);onChange(next);
+    setLocal(next);onChange(editing?startRef.current:local,next);startRef.current=next;
   }
   function addMS(type){
     const next={...local,[type]:[...local[type],{id:Date.now(),label:"新里程碑",done:false}]};
@@ -212,13 +542,14 @@ function MilestonePanel({milestones,onChange}){
     const next={...local,[type]:local[type].filter(m=>m.id!==id)};
     setLocal(next);
   }
-  function save(){onChange(local);setEditing(false);}
+  function save(){onChange(startRef.current,local);setEditing(false);}
+  function startEdit(){const cur=JSON.parse(JSON.stringify(milestones));startRef.current=cur;setLocal(cur);setEditing(true);}
 
   return(
     <div style={{background:C.bgRaised,border:`1px solid ${C.border}`,borderRadius:6,padding:"14px 18px",marginBottom:14,boxShadow:"0 1px 3px rgba(0,0,0,0.07)"}}>
       <div style={{display:"flex",justifyContent:"space-between",alignItems:"center",marginBottom:12}}>
         <span style={{fontSize:9,color:C.inkFaint,letterSpacing:"0.14em"}}>專案里程碑</span>
-        <button onClick={()=>editing?save():setEditing(true)} style={{...bSt(),padding:"3px 10px",fontSize:11}}>{editing?"儲存":"編輯"}</button>
+        <button onClick={()=>editing?save():startEdit()} style={{...bSt(),padding:"3px 10px",fontSize:11}}>{editing?"儲存":"編輯"}</button>
       </div>
       {[["design","設計階段"],["construction","工程階段"]].map(([type,label])=>(
         <div key={type} style={{marginBottom:12}}>
@@ -316,10 +647,10 @@ function ImageSection({images,onUpload,onDelete,uploading}){
 }
 
 function TaskDetailModal({task,onClose,onUpdate,members,onReorderSub}){
-  // 用內部 state 同步顯示，確保上傳後立即更新
-  const[internalTask,setInternalTask]=useState(task);
-  useEffect(()=>{setInternalTask(task);},[task]);
-  const liveTask=internalTask;
+  // task 為最新資料；onUpdate 接收「修改函式」，避免以舊快照覆蓋他人或本次上傳期間的變更
+  const liveTask=task;
+  const mapSubs=fn=>onUpdate(t=>({...t,subtasks:fn(t.subtasks||[])}));
+  const sameImage=(img,i,fileId,idx)=>fileId?img.fileId===fileId:i===idx;
   const[newSub,setNewSub]=useState("");
   const[editSubId,setEditSubId]=useState(null);
   const[editSubName,setEditSubName]=useState("");
@@ -332,22 +663,16 @@ function TaskDetailModal({task,onClose,onUpdate,members,onReorderSub}){
 
   function addSub(){
     if(!newSub.trim())return;
-    const subtasks=[...(liveTask.subtasks||[]),{id:Date.now(),name:newSub.trim(),done:false,images:[]}];
-    const updated={...liveTask,subtasks};setInternalTask(updated);onUpdate(updated);setNewSub("");
+    const sub={id:Date.now(),name:newSub.trim(),done:false,images:[]};
+    mapSubs(list=>[...list,sub]);setNewSub("");
   }
-  function toggleSub(id){
-    const subtasks=(liveTask.subtasks||[]).map(s=>s.id===id?{...s,done:!s.done}:s);
-    const updated={...liveTask,subtasks};setInternalTask(updated);onUpdate(updated);
-  }
-  function delSub(id){
-    const subtasks=(liveTask.subtasks||[]).filter(s=>s.id!==id);
-    const updated={...liveTask,subtasks};setInternalTask(updated);onUpdate(updated);
-  }
+  function toggleSub(id){mapSubs(list=>list.map(s=>s.id===id?{...s,done:!s.done}:s));}
+  function delSub(id){mapSubs(list=>list.filter(s=>s.id!==id));}
   function startEditSub(s){setEditSubId(s.id);setEditSubName(s.name);}
   function saveEditSub(id){
     if(!editSubName.trim())return;
-    const subtasks=(liveTask.subtasks||[]).map(s=>s.id===id?{...s,name:editSubName.trim()}:s);
-    const updated={...liveTask,subtasks};setInternalTask(updated);onUpdate(updated);
+    const name=editSubName.trim();
+    mapSubs(list=>list.map(s=>s.id===id?{...s,name}:s));
     setEditSubId(null);setEditSubName("");
   }
 
@@ -364,9 +689,7 @@ function TaskDetailModal({task,onClose,onUpdate,members,onReorderSub}){
       const result=await uploadImage(file);
       if(result.success){
         const newImage={fileId:result.fileId,viewUrl:result.viewUrl,thumbUrl:result.thumbUrl,fileName:result.fileName};
-        const updated={...liveTask,images:[...(liveTask.images||[]),newImage]};
-        setInternalTask(updated);
-        onUpdate(updated);
+        onUpdate(t=>({...t,images:[...(t.images||[]),newImage]}));
       }else{
         setUploadError("上傳失敗：請確認 Apps Script 已重新部署");
       }
@@ -379,10 +702,7 @@ function TaskDetailModal({task,onClose,onUpdate,members,onReorderSub}){
 
   // 任務圖片刪除
   async function handleDeleteImage(fileId,idx){
-    const images=(liveTask.images||[]).filter((_,i)=>i!==idx);
-    const updated={...liveTask,images};
-    setInternalTask(updated);
-    onUpdate(updated);
+    onUpdate(t=>({...t,images:(t.images||[]).filter((img,i)=>!sameImage(img,i,fileId,idx))}));
     await deleteImage(fileId);
   }
 
@@ -392,10 +712,8 @@ function TaskDetailModal({task,onClose,onUpdate,members,onReorderSub}){
     try{
       const result=await uploadImage(file);
       if(result.success){
-        const subtasks=(liveTask.subtasks||[]).map(s=>s.id===subId?{...s,images:[...(s.images||[]),{fileId:result.fileId,viewUrl:result.viewUrl,thumbUrl:result.thumbUrl,fileName:result.fileName}]}:s);
-        const updated={...liveTask,subtasks};
-        setInternalTask(updated);
-        onUpdate(updated);
+        const img={fileId:result.fileId,viewUrl:result.viewUrl,thumbUrl:result.thumbUrl,fileName:result.fileName};
+        mapSubs(list=>list.map(s=>s.id===subId?{...s,images:[...(s.images||[]),img]}:s));
       }
     }catch(e){console.error(e);}
     finally{setSubUploadingId(null);}
@@ -403,10 +721,7 @@ function TaskDetailModal({task,onClose,onUpdate,members,onReorderSub}){
 
   // 子任務圖片刪除
   async function handleDeleteSubImage(subId,fileId,idx){
-    const subtasks=(liveTask.subtasks||[]).map(s=>s.id===subId?{...s,images:(s.images||[]).filter((_,i)=>i!==idx)}:s);
-    const updated={...liveTask,subtasks};
-    setInternalTask(updated);
-    onUpdate(updated);
+    mapSubs(list=>list.map(s=>s.id===subId?{...s,images:(s.images||[]).filter((img,i)=>!sameImage(img,i,fileId,idx))}:s));
     await deleteImage(fileId);
   }
 
@@ -473,9 +788,79 @@ function TaskDetailModal({task,onClose,onUpdate,members,onReorderSub}){
   );
 }
 
+// 回傳表單中實際改過的欄位
+function changedFields(before,after){
+  return Object.fromEntries(Object.keys(after).filter(k=>!same(before[k],after[k])).map(k=>[k,after[k]]));
+}
+
+// ─── ConflictModal ────────────────────────────────────────────
+const SHEET_LABEL={Projects:"案件",Tasks:"任務",Repairs:"修繕",Members:"人員",Templates:"範本",CustomRepairs:"修繕",AdminTasks:"行政任務"};
+const COL_LABEL={name:"名稱",type:"類型",status:"狀態",client:"業主",start:"開始日期",end:"預計完成",members:"負責人員",archived:"封存",clientDetail:"業主細部資訊",milestones:"里程碑",template:"範本",projectId:"案件編號",owners:"負責人",owner:"負責人",due:"期限",done:"完成",note:"備註",category:"類別",subtasks:"子任務",images:"圖片",desc:"修繕項目",assignedDate:"預約日期",customProjectName:"案件名稱",active:"啟用",tasks:"範本任務"};
+function describeCell(col,v){
+  if(col==="done"||col==="archived"||col==="active")return v==="TRUE"?"是":"否";
+  if(JSON_COLS.includes(col)){
+    const j=readJson(v).value;
+    if(col==="milestones")return[["design","設計"],["construction","工程"]].map(([k,l])=>`${l}：${(j?.[k]||[]).map(m=>`${m.done?"☑":"☐"}${m.label}`).join(" ")||"—"}`).join("\n");
+    if(!Array.isArray(j)||!j.length)return"—";
+    if(col==="images")return`${j.length} 張`;
+    return j.map(x=>`${col==="subtasks"?(x.done?"☑ ":"☐ "):""}${x.name}${(x.images||[]).length?`（圖片 ${x.images.length}）`:""}`).join("\n");
+  }
+  return v||"—";
+}
+function ConflictModal({conflict:c,count,onResolve}){
+  const obj=c.theirs||c.mine||{};
+  const title=c.name||obj.name||obj.desc||"";
+  const kind=SHEET_LABEL[c.sheet]||"資料";
+  const text={
+    field:`${kind}「${title}」的下列欄位，在您編輯期間也被其他人修改。目前保留對方版本，請選擇：`,
+    exists:`${kind}「${title}」已由其他人新增或修改，內容與您的不同。`,
+    deletedByThem:`${kind}「${title}」已被其他人刪除，您的修改尚未寫入。`,
+    deletedByMe:`您刪除的${kind}「${title}」在此期間被其他人修改，目前仍保留。`,
+    broken:`${kind}「${title}」的原始資料格式異常。為避免資料遺失，這項修改未寫入，請至 Google Sheets 檢查。`,
+    caseDeleteBlocked:`案件「${title}」在您刪除期間被其他人更新，已暫停刪除。`,
+    caseGone:`案件「${title}」已被其他人刪除，您的修改尚未寫入。`,
+    caseIdTaken:`案件編號 ${c.pid} 已被其他人使用，您的案件「${title}」尚未建立。`,
+  }[c.type];
+  const buttons={
+    field:["保留我的版本","接受對方版本"],exists:["保留我的版本","接受對方版本"],
+    deletedByThem:["還原並保留我的版本","接受刪除"],deletedByMe:["仍要刪除","保留對方版本"],
+    broken:[null,"知道了"],caseDeleteBlocked:["仍要刪除","保留案件"],
+    caseGone:["還原此案件","接受刪除"],caseIdTaken:["以新編號建立","放棄這筆"],
+  }[c.type];
+  const cols=c.type==="field"?c.cols:c.type==="exists"?Object.keys(c.mine).filter(k=>k!=="updatedAt"&&normCell(k,c.mine[k])!==normCell(k,c.theirs[k])):[];
+  const time=o=>o?.updatedAt&&!isNaN(new Date(o.updatedAt))?new Date(o.updatedAt).toLocaleString("zh-TW"):"";
+  return(
+    <Modal title={`⚠️ 資料衝突${count>1?`（共 ${count} 項）`:""}`} onClose={()=>onResolve(false)} wide>
+      <div style={{fontSize:12,color:C.inkSoft,marginBottom:14}}>{text}</div>
+      {cols.length>0&&(
+        <div style={{display:"grid",gridTemplateColumns:"1fr 1fr",gap:12,marginBottom:14}}>
+          {[["你的版本",c.mine,C.border,C.inkFaint],["對方版本",c.theirs,C.accent,C.accent]].map(([label,o,border,color])=>(
+            <div key={label} style={{background:C.bgSunk,border:`1px solid ${border}`,borderRadius:6,padding:"12px 14px",minWidth:0}}>
+              <div style={{fontSize:10,color,letterSpacing:"0.12em",marginBottom:8}}>{label}</div>
+              {cols.map(col=>(
+                <div key={col} style={{marginBottom:6}}>
+                  <div style={{fontSize:10,color:C.inkFaint}}>{COL_LABEL[col]||col}</div>
+                  <div style={{fontSize:11,color:C.ink,whiteSpace:"pre-wrap",wordBreak:"break-word"}}>{describeCell(col,o[col])}</div>
+                </div>
+              ))}
+              {time(o)&&<div style={{fontSize:9,color:C.inkFaint,marginTop:8}}>修改時間：{time(o)}</div>}
+            </div>
+          ))}
+        </div>
+      )}
+      <div style={{display:"flex",gap:8,justifyContent:"flex-end",flexWrap:"wrap"}}>
+        {buttons[0]&&<button onClick={()=>onResolve(true)} style={bSt()}>{buttons[0]}</button>}
+        <button onClick={()=>onResolve(false)} style={bSt(C.accent,C.accent,C.accentText)}>{buttons[1]}</button>
+      </div>
+      <div style={{fontSize:10,color:C.inkFaint,marginTop:10,textAlign:"right"}}>關閉視窗等同選擇「{buttons[1]}」</div>
+    </Modal>
+  );
+}
+
 // ─── EditInfoModal ────────────────────────────────────────────
 function EditInfoModal({proj,onClose,onSave}){
   const[f,setF]=useState({name:proj.name,client:proj.client||"",clientDetail:proj.clientDetail||"",start:proj.start,end:proj.end,type:proj.type,members:proj.members||[]});
+  const initial=useRef(f);
   return(
     <Modal title="編輯專案資訊" onClose={onClose}>
       <div style={{display:"flex",flexDirection:"column",gap:14}}>
@@ -488,7 +873,7 @@ function EditInfoModal({proj,onClose,onSave}){
         </div>
         <div style={{display:"flex",gap:8,justifyContent:"flex-end",marginTop:4}}>
           <button onClick={onClose} style={bSt()}>取消</button>
-          <button onClick={()=>onSave(f)} style={bSt(C.accent,C.accent,C.accentText)}>儲存</button>
+          <button onClick={()=>onSave(changedFields(initial.current,f))} style={bSt(C.accent,C.accent,C.accentText)}>儲存</button>
         </div>
       </div>
     </Modal>
@@ -541,8 +926,9 @@ function ColorPanel({onClose,onApply,currentHex}){
 
 function MemberPanel({members,onClose,onSave}){
   const[list,setList]=useState([...members]);
+  const initial=useRef([...members]);
   const[n,setN]=useState("");
-  return(<Modal title="人員管理" onClose={onClose}><div style={{display:"flex",flexDirection:"column",gap:5,marginBottom:14}}>{list.map((m,i)=>(<div key={i} style={{display:"flex",alignItems:"center",gap:8,padding:"8px 12px",background:C.bg,border:`1px solid ${C.border}`,borderRadius:4}}><Avatar name={m} size={22} members={list}/><span style={{flex:1,fontSize:13,color:C.ink}}>{m}</span><button onClick={()=>setList(list.filter((_,j)=>j!==i))} style={{background:"none",border:"none",color:C.inkFaint,cursor:"pointer",fontSize:15}}>×</button></div>))}</div><div style={{display:"flex",gap:8}}><input value={n} onChange={e=>setN(e.target.value)} placeholder="新增人員姓名" style={{...iSt(),flex:1}} onKeyDown={e=>{if(e.key==="Enter"&&n.trim()){setList([...list,n.trim()]);setN("");}}} /><button onClick={()=>{if(n.trim()){setList([...list,n.trim()]);setN("");}}} style={bSt(C.accent,C.accent,C.accentText)}>新增</button></div><div style={{display:"flex",gap:8,marginTop:14,justifyContent:"flex-end"}}><button onClick={onClose} style={bSt()}>取消</button><button onClick={()=>onSave(list)} style={bSt(C.accent,C.accent,C.accentText)}>儲存</button></div></Modal>);
+  return(<Modal title="人員管理" onClose={onClose}><div style={{display:"flex",flexDirection:"column",gap:5,marginBottom:14}}>{list.map((m,i)=>(<div key={i} style={{display:"flex",alignItems:"center",gap:8,padding:"8px 12px",background:C.bg,border:`1px solid ${C.border}`,borderRadius:4}}><Avatar name={m} size={22} members={list}/><span style={{flex:1,fontSize:13,color:C.ink}}>{m}</span><button onClick={()=>setList(list.filter((_,j)=>j!==i))} style={{background:"none",border:"none",color:C.inkFaint,cursor:"pointer",fontSize:15}}>×</button></div>))}</div><div style={{display:"flex",gap:8}}><input value={n} onChange={e=>setN(e.target.value)} placeholder="新增人員姓名" style={{...iSt(),flex:1}} onKeyDown={e=>{if(e.key==="Enter"&&n.trim()){setList([...list,n.trim()]);setN("");}}} /><button onClick={()=>{if(n.trim()){setList([...list,n.trim()]);setN("");}}} style={bSt(C.accent,C.accent,C.accentText)}>新增</button></div><div style={{display:"flex",gap:8,marginTop:14,justifyContent:"flex-end"}}><button onClick={onClose} style={bSt()}>取消</button><button onClick={()=>onSave(list,initial.current)} style={bSt(C.accent,C.accent,C.accentText)}>儲存</button></div></Modal>);
 }
 
 function OverdueModal({projects,onClose}){
@@ -563,6 +949,7 @@ function RepairModal({projects,customRepairs,onClose,onUpdate}){
 // ─── EditTaskRow ──────────────────────────────────────────────
 function EditTaskRow({task,onSave,onCancel,members}){
   const[f,setF]=useState({name:task.name,owners:task.owners||[],due:task.due||"",note:task.note||"",category:task.category||"設計"});
+  const initial=useRef(f);
   return(
     <div style={{padding:"10px 13px",background:C.bgHover,border:`1px solid ${C.border}`,borderRadius:5,display:"flex",flexDirection:"column",gap:8}}>
       <div style={{display:"grid",gridTemplateColumns:"1fr 1fr",gap:8}}>
@@ -591,22 +978,24 @@ function EditTaskRow({task,onSave,onCancel,members}){
         </div>
       </Field>
       <div style={{display:"flex",gap:6,justifyContent:"flex-end"}}>
-        <button onClick={()=>onSave(f)} style={{...bSt(C.accent,C.accent,C.accentText),padding:"5px 14px",fontSize:11}}>儲存</button>
+        <button onClick={()=>onSave(changedFields(initial.current,f))} style={{...bSt(C.accent,C.accent,C.accentText),padding:"5px 14px",fontSize:11}}>儲存</button>
         <button onClick={onCancel} style={{...bSt(),padding:"5px 14px",fontSize:11}}>取消</button>
       </div>
     </div>
   );
 }
 
+const EMPTY_DATA={projects:[],members:[],templates:[],customRepairs:[],adminTasks:[]};
+
 // ─── 主元件 ──────────────────────────────────────────────────
 export default function App(){
   const[colorHex,setColorHex]=useState(()=>{try{return localStorage.getItem("wd_colorHex")||DEFAULT_HEX;}catch(e){return DEFAULT_HEX;}});
-  const[members,setMembers]=useState([]);
-  const[projects,setProjects]=useState([]);
-  const[templates,setTemplates]=useState([]);
+  const[data,setData]=useState(EMPTY_DATA);
+  const{projects,members,templates,customRepairs,adminTasks}=data;
   const[loading,setLoading]=useState(true);
+  const[loadError,setLoadError]=useState("");
   const[saving,setSaving]=useState(false);
-  const[saveError,setSaveError]=useState(false);
+  const[saveError,setSaveError]=useState("");
   const[syncing,setSyncing]=useState(false); // 背景同步中
   const[view,setView]=useState("overview");
   const[selected,setSelected]=useState(null);
@@ -623,7 +1012,7 @@ export default function App(){
   const[mounted,setMounted]=useState(false);
   const[confirmDel,setConfirmDel]=useState(null);
   const[confirmDeleteProject,setConfirmDeleteProject]=useState(null);
-  const[conflict,setConflict]=useState(null); // {pid, tid, local, remote}
+  const[conflicts,setConflicts]=useState([]); // 待使用者處理的資料衝突
   const[modal,setModal]=useState(null);
   const[showFuncMenu,setShowFuncMenu]=useState(false);
   const[showArchive,setShowArchive]=useState(false);
@@ -638,228 +1027,170 @@ export default function App(){
   const[showEditInfo,setShowEditInfo]=useState(false);
   const[showTemplate,setShowTemplate]=useState(false);
   const[newRepairGlobal,setNewRepairGlobal]=useState({projectId:"",customProjectName:"",desc:"",note:"",assignedDate:"",owner:""});
-  const[customRepairs,setCustomRepairs]=useState([]); // 手動輸入的修繕記錄（存入 Sheets CustomRepairs）
-  const[adminTasks,setAdminTasks]=useState([]); // 公司行政任務（存入 Sheets AdminTasks）
   const[showAddRepairGlobal,setShowAddRepairGlobal]=useState(false);
   const[editRepairId,setEditRepairId]=useState(null);
   const[editRepairData,setEditRepairData]=useState(null);
   const[confirmRepairId,setConfirmRepairId]=useState(null);
   const funcRef=useRef(null);
   const saveTimer=useRef(null);
+  const dataRef=useRef(EMPTY_DATA);   // 目前畫面資料（永遠最新）
+  const baseRef=useRef(null);         // 最後一次確認的工作表內容
+  const savingRef=useRef(false);
+  const syncingRef=useRef(false);
+  const editVersion=useRef(0);
+  const lastSync=useRef(0);
 
   useEffect(()=>{setTimeout(()=>setMounted(true),60);},[]);
   useEffect(()=>{C=buildColors(colorHex);setMounted(m=>!m);setTimeout(()=>setMounted(m=>!m),10);},[colorHex]);
   useEffect(()=>{function h(e){if(funcRef.current&&!funcRef.current.contains(e.target))setShowFuncMenu(false);}document.addEventListener("mousedown",h);return()=>document.removeEventListener("mousedown",h);},[]);
   useEffect(()=>{loadAll();},[]);
   useEffect(()=>{if(members.length>0&&(newTask.owners||[]).length===0)setNewTask(t=>({...t,owners:[members[0]]}));},[members]);
+  // 目前檢視的案件若已被刪除，返回總覽
+  useEffect(()=>{if(!loading&&view==="detail"&&selected&&!projects.some(p=>p.id===selected))goBack();},[projects,view,selected,loading]);
 
-  // 每 2 分鐘自動重新整理，確保多人操作時資料同步
-  // 只有在沒有待儲存操作時才執行，避免覆蓋剛新增的資料
+  // 每 2 分鐘、切回畫面、恢復網路時同步；尚有未寫入變更時離開頁面會提醒
+  // （以下函式只使用 ref 與 setState，可安全地在首次掛載時綁定）
   useEffect(()=>{
-    const timer=setInterval(()=>{
-      if(!saving&&!saveTimer.current)loadAll(true,true); // 背景靜默合併更新
-    },120000);
-    return()=>clearInterval(timer);
-  },[saving]);
+    const timer=setInterval(syncRemote,120000);
+    const onVisible=()=>{if(document.visibilityState==="visible"&&Date.now()-lastSync.current>30000)syncRemote();};
+    const onLeave=e=>{if(savingRef.current||pendingSheets().length){e.preventDefault();e.returnValue="";}};
+    document.addEventListener("visibilitychange",onVisible);
+    window.addEventListener("online",syncRemote);
+    window.addEventListener("beforeunload",onLeave);
+    return()=>{clearInterval(timer);clearTimeout(saveTimer.current);saveTimer.current=null;document.removeEventListener("visibilitychange",onVisible);window.removeEventListener("online",syncRemote);window.removeEventListener("beforeunload",onLeave);};
+  },[]);
 
-  async function loadAll(mergeWithLocal=false,silent=false){
-    if(!mergeWithLocal&&!silent)setLoading(true);
-    if(silent)setSyncing(true);
+  function replaceData(next){dataRef.current=next;setData(next);}
+  // 使用者的修改：更新畫面並排程儲存
+  function userSet(key,value){
+    const prev=dataRef.current;
+    replaceData({...prev,[key]:typeof value==="function"?value(prev[key]):value});
+    editVersion.current++;
+    scheduleSave();
+  }
+  const setProjects=v=>userSet("projects",v);
+  const setMembers=v=>userSet("members",v);
+  const setTemplates=v=>userSet("templates",v);
+  const setCustomRepairs=v=>userSet("customRepairs",v);
+  const setAdminTasks=v=>userSet("adminTasks",v);
+
+  async function loadAll(){
+    setLoading(true);setLoadError("");
     try{
-      const[pR,tR,rR,mR,tmR,crR,atR]=await Promise.all([sheetGet("Projects"),sheetGet("Tasks"),sheetGet("Repairs"),sheetGet("Members"),sheetGet("Templates").catch(()=>[["name","tasks"]]),sheetGet("CustomRepairs").catch(()=>[["id","desc","status","note","assignedDate","owner","customProjectName"]]),sheetGet("AdminTasks").catch(()=>[["id","name","owners","due","done","note","updatedAt"]])]);
-      const remoteProjects=rowsToProjects(pR,tR,rR);
-      setMembers(rowsToMembers(mR));
-      setTemplates(rowsToTemplates(tmR));
-      const remoteCR=crR.slice(1).filter(r=>r[0]).map(r=>({id:Number(r[0]),desc:r[1]||'',status:r[2]||'待安排',note:r[3]||'',assignedDate:r[4]||'',owner:r[5]||'',customProjectName:r[6]||''}));
-      // 解析 AdminTasks
-      const remoteAT=atR.slice(1).filter(r=>r[0]).map(r=>({
-        id:Number(r[0]),name:r[1]||"",
-        owners:r[2]?r[2].split(",").map(s=>s.trim()).filter(Boolean):[],
-        due:sliceDate(r[3]),done:r[4]==="TRUE"||r[4]===true,
-        note:r[5]||"",updatedAt:r[6]||"",
-      }));
-
-      if(!mergeWithLocal){
-        setAdminTasks(remoteAT);
-        setCustomRepairs(remoteCR);
-      }else{
-        // 合併模式：以本地為主，補上遠端新增的
-        setCustomRepairs(prev=>{
-          const localIds=new Set(prev.map(r=>r.id));
-          const remoteOnly=remoteCR.filter(r=>!localIds.has(r.id));
-          return[...prev,...remoteOnly];
-        });
-        setAdminTasks(prev=>{
-          const localIds=new Set(prev.map(t=>t.id));
-          const remoteOnly=remoteAT.filter(t=>!localIds.has(t.id));
-          // 合併：以 updatedAt 較新的為主
-          const merged=prev.map(localT=>{
-            const remoteT=remoteAT.find(t=>t.id===localT.id);
-            if(!remoteT)return localT;
-            if(remoteT.updatedAt>localT.updatedAt)return remoteT;
-            return localT;
-          });
-          return[...merged,...remoteOnly];
-        });
-      }
-
-      if(mergeWithLocal){
-        // 合併：保留本地比遠端新的任務，也保留本地新建的專案
-        setProjects(prev=>{
-          // 合併遠端已有的專案
-          const merged=remoteProjects.map(remoteP=>{
-            const localP=prev.find(p=>p.id===remoteP.id);
-            if(!localP)return remoteP;
-            const mergedTasks=remoteP.tasks.map(remoteT=>{
-              const localT=localP.tasks.find(t=>t.id===remoteT.id);
-              if(!localT)return remoteT;
-              if(localT.updatedAt&&remoteT.updatedAt&&localT.updatedAt>remoteT.updatedAt)return localT;
-              return remoteT;
-            });
-            const remoteIds=new Set(remoteP.tasks.map(t=>t.id));
-            const localOnlyTasks=localP.tasks.filter(t=>!remoteIds.has(t.id));
-            // 專案層級資料（milestones, status, client 等）以本地為主，避免覆蓋未存入的修改
-            return{...remoteP,...localP,tasks:[...mergedTasks,...localOnlyTasks]};
-          });
-          // 保留本地新建但遠端還沒有的專案（剛建立還沒存入 Sheets）
-          const remoteProjectIds=new Set(remoteProjects.map(p=>p.id));
-          const localOnlyProjects=prev.filter(p=>!remoteProjectIds.has(p.id));
-          return[...merged,...localOnlyProjects];
-        });
-      }else{
-        setProjects(remoteProjects);
-      }
-    }catch(e){console.error(e);setSaveError(true);setTimeout(()=>setSaveError(false),4000);}
-    finally{setLoading(false);setSyncing(false);}
+      const fresh=await readSheets(ALL_SHEETS,false);
+      baseRef.current=fresh;replaceData(buildState(fresh));lastSync.current=Date.now();
+    }catch(e){console.error(e);setLoadError(e.message||"讀取失敗");}
+    finally{setLoading(false);}
   }
 
-  const latestState=useRef({projects,members,templates,customRepairs,adminTasks});
-  useEffect(()=>{latestState.current={projects,members,templates,customRepairs,adminTasks};},[projects,members,templates,customRepairs,adminTasks]);
+  function pendingSheets(){
+    if(!baseRef.current)return[];
+    return dirtySheets(serializeState(buildState(baseRef.current)),serializeState(dataRef.current));
+  }
+  function scheduleSave(delay=800){
+    clearTimeout(saveTimer.current);
+    saveTimer.current=setTimeout(()=>{saveTimer.current=null;runSave();},delay);
+  }
+  function addConflicts(list){if(list.length)setConflicts(q=>[...q,...list]);}
 
-  const scheduleSave=useCallback((ps,ms,tms)=>{
-    if(saveTimer.current)clearTimeout(saveTimer.current);
-    saveTimer.current=setTimeout(async()=>{
-      setSaving(true);setSaveError(false);
-      try{
-        // 用 ref 取得最新 state，避免 closure stale state 問題
-        const curP=ps||latestState.current.projects;
-        const curM=ms||latestState.current.members;
-        const curT=tms||latestState.current.templates;
+  // 先讀取最新資料 → 套用本次變更 → 只寫回有變更的工作表（同一時間只執行一次）
+  async function runSave(){
+    if(savingRef.current||!baseRef.current)return;
+    clearTimeout(saveTimer.current);saveTimer.current=null;
+    const snapshot=serializeState(dataRef.current);
+    const orig=serializeState(buildState(baseRef.current));
+    const dirty=dirtySheets(orig,snapshot);
+    if(!dirty.length){setSaveError("");return;}
+    savingRef.current=true;editVersion.current++;setSaving(true);
+    const done={};let found=[],failure=null;
+    try{
+      const names=ALL_SHEETS.filter(s=>dirty.includes(s)||(CASE_SHEETS.includes(s)&&dirty.some(d=>CASE_SHEETS.includes(d))));
+      const fresh=await readSheets(names,true);
+      const shrunk=names.find(s=>isShrunk(s,baseRef.current[s],fresh[s]));
+      if(shrunk)throw new Error(`${shrunk} 資料筆數異常減少，已停止寫入，請重新整理頁面確認`);
+      const theirs=serializeState(buildState({...baseRef.current,...fresh}));
+      const plan=planMerge(names,orig,snapshot,theirs,fresh);
+      found=plan.conflicts;
+      for(const s of names){
+        if(isSheetChanged(fresh[s],plan.rows[s]))await sheetPut(s,plan.rows[s]);
+        done[s]=plan.rows[s];
+      }
+    }catch(e){console.error(e);failure=e;}
 
-        // 先讀取 Sheets 最新資料，合併後再寫回（避免多人同時操作覆蓋）
-        const[latestPRows,latestTRows,latestRRows]=await Promise.all([
-          sheetGet("Projects"),sheetGet("Tasks"),sheetGet("Repairs")
-        ]);
-        const latestProjects=rowsToProjects(latestPRows,latestTRows,latestRRows);
+    // 更新基準，並保留儲存期間使用者新做的修改
+    const written=Object.keys(done);
+    if(written.length){
+      const nextBase={...baseRef.current,...done};
+      const confirmed=serializeState(buildState(nextBase));
+      const current=serializeState(dataRef.current);
+      const rebased=planMerge(written,snapshot,current,confirmed,confirmed);
+      baseRef.current=nextBase;
+      replaceData(buildState({...current,...rebased.rows}));
+      const settled=c=>c.type.startsWith("case")?CASE_SHEETS.every(s=>done[s]):!!done[c.sheet];
+      addConflicts([...found.filter(settled),...rebased.conflicts]);
+    }
+    savingRef.current=false;setSaving(false);
+    if(failure){setSaveError(failure.message||"儲存失敗");scheduleSave(20000);}
+    else{setSaveError("");lastSync.current=Date.now();if(pendingSheets().length)scheduleSave();}
+  }
 
-        // 衝突偵測：比對每個任務的 updatedAt
-        const conflicts=[];
-        const mergedProjects=curP.map(localP=>{
-          const remoteP=latestProjects.find(p=>p.id===localP.id);
-          if(!remoteP)return localP;
-          const mergedTasks=localP.tasks.map(localT=>{
-            const remoteT=remoteP.tasks.find(t=>t.id===localT.id);
-            if(!remoteT)return localT;
-            // 若遠端比本地新，且本地有修改（updatedAt 不同）→ 衝突
-            if(remoteT.updatedAt&&localT.updatedAt&&
-               remoteT.updatedAt>localT.updatedAt&&
-               remoteT.updatedAt!==localT.updatedAt){
-              conflicts.push({pid:localP.id,projName:localP.name,tid:localT.id,local:localT,remote:remoteT});
-              return remoteT; // 暫時以遠端為主，讓使用者決定
-            }
-            return localT;
-          });
-          // 專案層級以 localP 為主（包含 milestones, status 等本地修改）
-          return{...remoteP,...localP,tasks:mergedTasks};
-        });
+  async function syncRemote(){
+    if(!baseRef.current||savingRef.current||syncingRef.current)return;
+    if(pendingSheets().length){runSave();return;}
+    syncingRef.current=true;setSyncing(true);
+    const version=editVersion.current;
+    try{
+      const fresh=await readSheets(ALL_SHEETS,false);
+      if(version!==editVersion.current||savingRef.current)return; // 期間有新操作，放棄本次結果
+      const shrunk=Object.keys(fresh).find(s=>isShrunk(s,baseRef.current[s],fresh[s]));
+      if(shrunk){setSaveError(`${shrunk} 資料筆數異常減少，請重新整理頁面確認`);return;}
+      baseRef.current={...baseRef.current,...fresh};
+      replaceData(buildState(baseRef.current));
+      setSaveError("");lastSync.current=Date.now();
+    }catch(e){console.warn(e);}
+    finally{syncingRef.current=false;setSyncing(false);}
+  }
 
-        // 保留遠端新增的專案
-        const localIds=new Set(curP.map(p=>p.id));
-        const remoteOnlyProjects=latestProjects.filter(p=>!localIds.has(p.id));
-        const finalProjects=[...mergedProjects,...remoteOnlyProjects];
-
-        const curCR=latestState.current.customRepairs;
-        await Promise.all([
-          sheetPut("Projects",projectsToRows(finalProjects)),
-          sheetPut("Tasks",tasksToRows(finalProjects)),
-          sheetPut("Repairs",repairsToRows(finalProjects)),
-          sheetPut("CustomRepairs",[["id","desc","status","note","assignedDate","owner","customProjectName"],...curCR.map(r=>[r.id,r.desc,r.status,r.note||"",r.assignedDate||"",r.owner||"",r.customProjectName||""])]),
-          ...(ms?[sheetPut("Members",membersToRows(curM))]:[]),
-          ...(tms?[sheetPut("Templates",templatesToRows(curT))]:[]),
-        ]);
-
-        // 更新本地 state
-        setProjects(finalProjects);
-
-        // 如果有衝突，顯示第一個衝突給使用者處理
-        if(conflicts.length>0){
-          setConflict(conflicts[0]);
-        }
-      }catch(e){console.error(e);setSaveError(true);setTimeout(()=>setSaveError(false),4000);}
-      finally{setSaving(false);saveTimer.current=null;}
-    },800);
-  },[]);
+  function resolveConflict(keepMine){
+    const c=conflicts[0];
+    setConflicts(q=>q.slice(1));
+    if(!c||!keepMine)return;
+    replaceData(buildState(applyMine(serializeState(dataRef.current),c,new Date().toISOString())));
+    editVersion.current++;
+    scheduleSave();
+  }
 
   const proj=selected?projects.find(p=>p.id===selected):null;
 
-  function updateProjects(next){setProjects(next);scheduleSave(next,null,null);}
+  function updateProjects(next){setProjects(next);}
   function applyColor(hex){C=buildColors(hex);setColorHex(hex);try{localStorage.setItem("wd_colorHex",hex);}catch(e){}setModal(null);}
-  function saveMembers(list){setMembers(list);scheduleSave(null,list,null);setModal(null);}
-  function updateRepair(pid,rid,status){updateProjects(projects.map(p=>p.id===pid?{...p,repairs:(p.repairs||[]).map(r=>r.id===rid?{...r,status}:r)}:p));}
+  function saveMembers(list,initial){
+    setMembers(cur=>[...cur.filter(m=>!(initial.includes(m)&&!list.includes(m))),...list.filter(m=>!initial.includes(m)&&!cur.includes(m))]);
+    setModal(null);
+  }
+  function updateRepair(pid,rid,status){updateGlobalRepair(pid,rid,{status});}
 
   // ── 行政任務管理 ──
   function addAdminTask(task){
     const now=new Date().toISOString();
-    const newTask={id:Date.now(),name:task.name,owners:task.owners||[],due:task.due||"",done:false,note:task.note||"",updatedAt:now};
-    const next=[...adminTasks,newTask];
-    setAdminTasks(next);
-    scheduleAdminSave(next);
+    const item={id:Date.now(),name:task.name,owners:task.owners||[],due:task.due||"",done:false,note:task.note||"",updatedAt:now};
+    setAdminTasks(prev=>[...prev,item]);
   }
-  function toggleAdminTask(id){
-    const next=adminTasks.map(t=>t.id===id?{...t,done:!t.done,updatedAt:new Date().toISOString()}:t);
-    setAdminTasks(next);
-    scheduleAdminSave(next);
-  }
-  function updateAdminTask(id,updates){
-    const next=adminTasks.map(t=>t.id===id?{...t,...updates,updatedAt:new Date().toISOString()}:t);
-    setAdminTasks(next);
-    scheduleAdminSave(next);
-  }
-  function deleteAdminTask(id){
-    const next=adminTasks.filter(t=>t.id!==id);
-    setAdminTasks(next);
-    scheduleAdminSave(next);
-  }
-  const adminSaveTimer=useRef(null);
-  function scheduleAdminSave(tasks){
-    if(adminSaveTimer.current)clearTimeout(adminSaveTimer.current);
-    adminSaveTimer.current=setTimeout(async()=>{
-      try{
-        const h=["id","name","owners","due","done","note","updatedAt"];
-        const rows=[h,...tasks.map(t=>[t.id,t.name,(t.owners||[]).join(","),t.due||"",t.done?"TRUE":"FALSE",t.note||"",t.updatedAt||""])];
-        await sheetPut("AdminTasks",rows);
-      }catch(e){console.error("AdminTasks save error:",e);}
-      finally{adminSaveTimer.current=null;}
-    },800);
-  }
+  function toggleAdminTask(id){setAdminTasks(prev=>prev.map(t=>t.id===id?{...t,done:!t.done,updatedAt:new Date().toISOString()}:t));}
+  function updateAdminTask(id,updates){setAdminTasks(prev=>prev.map(t=>t.id===id?{...t,...updates,updatedAt:new Date().toISOString()}:t));}
+  function deleteAdminTask(id){setAdminTasks(prev=>prev.filter(t=>t.id!==id));}
 
   // ── 全域修繕管理 ──
   function moveGlobalRepair(oldPid,rid,newData){
-    // 一次性：從舊案件移除並加入新案件，避免兩次 updateProjects 的 stale state 問題
-    const newRepairItem={id:Date.now(),desc:newData.desc,note:newData.note||"",status:newData.status||"待安排",assignedDate:newData.assignedDate||"",owner:newData.owner||""};
+    const item={id:Date.now(),desc:newData.desc,note:newData.note||"",status:newData.status||"待安排",assignedDate:newData.assignedDate||"",owner:newData.owner||""};
     const newPid=newData.projectId;
-    if(newPid==="__custom__"){
-      const removed=projects.map(p=>p.id===oldPid?{...p,repairs:(p.repairs||[]).filter(r=>r.id!==rid)}:p);
-      updateProjects(removed);
-      setCustomRepairs(prev=>[...prev,{...newRepairItem,customProjectName:newData.customProjectName||""}]);
-    }else{
-      const next=projects.map(p=>{
-        if(p.id===oldPid)return{...p,repairs:(p.repairs||[]).filter(r=>r.id!==rid)};
-        if(p.id===newPid)return{...p,repairs:[...(p.repairs||[]),newRepairItem]};
-        return p;
-      });
-      updateProjects(next);
-    }
+    if(oldPid==="__custom__")setCustomRepairs(prev=>prev.filter(r=>r.id!==rid));
+    setProjects(prev=>prev.map(p=>{
+      if(p.id===oldPid)return{...p,repairs:(p.repairs||[]).filter(r=>r.id!==rid)};
+      if(p.id===newPid)return{...p,repairs:[...(p.repairs||[]),item]};
+      return p;
+    }));
+    if(newPid==="__custom__")setCustomRepairs(prev=>[...prev,{...item,customProjectName:newData.customProjectName||""}]);
   }
 
   function addGlobalRepair(repair){
@@ -917,10 +1248,10 @@ export default function App(){
 
   function toggle(pid,tid){const now=new Date().toISOString();updateProjects(projects.map(p=>p.id===pid?{...p,tasks:p.tasks.map(t=>t.id===tid?{...t,done:!t.done,updatedAt:now}:t)}:p));}
   function delTask(pid,tid){updateProjects(projects.map(p=>p.id===pid?{...p,tasks:p.tasks.filter(t=>t.id!==tid)}:p));setConfirmDel(null);}
-  function saveEdit(pid,tid,u){const now=new Date().toISOString();updateProjects(projects.map(p=>p.id===pid?{...p,tasks:p.tasks.map(t=>t.id===tid?{...t,...u,updatedAt:now}:t)}:p));setEditTask(null);}
-  function updateTaskDetail(pid,updated){const now=new Date().toISOString();const u={...updated,updatedAt:now};updateProjects(projects.map(p=>p.id===pid?{...p,tasks:p.tasks.map(t=>t.id===u.id?u:t)}:p));}
+  function saveEdit(pid,tid,u){if(Object.keys(u).length){const now=new Date().toISOString();updateProjects(projects.map(p=>p.id===pid?{...p,tasks:p.tasks.map(t=>t.id===tid?{...t,...u,updatedAt:now}:t)}:p));}setEditTask(null);}
+  function updateTaskDetail(pid,tid,change){const now=new Date().toISOString();setProjects(prev=>prev.map(p=>p.id===pid?{...p,tasks:p.tasks.map(t=>t.id===tid?{...change(t),updatedAt:now}:t)}:p));}
   function addRepair(pid){if(!newRepair.desc)return;updateProjects(projects.map(p=>p.id===pid?{...p,repairs:[...(p.repairs||[]),{id:Date.now(),desc:newRepair.desc,note:newRepair.note,status:"待安排"}]}:p));setNewRepair({desc:"",note:""});setShowAddRepair(false);}
-  function updateMilestones(pid,ms){updateProjects(projects.map(p=>p.id===pid?{...p,milestones:ms}:p));}
+  function updateMilestones(pid,from,to){setProjects(prev=>prev.map(p=>p.id===pid?{...p,milestones:merge3(from,to,p.milestones,"mine").value}:p));}
   function reorderTasks(pid, fromId, toId){
     const next=projects.map(p=>{
       if(p.id!==pid)return p;
@@ -933,7 +1264,6 @@ export default function App(){
       return{...p,tasks};
     });
     setProjects(next);
-    scheduleSave(next,null,null);
   }
 
   function reorderSubtasks(pid, tid, fromId, toId){
@@ -951,8 +1281,6 @@ export default function App(){
       })};
     });
     setProjects(next);
-    scheduleSave(next,null,null);
-    return next;
   }
 
   function archiveProject(pid){updateProjects(projects.map(p=>p.id===pid?{...p,archived:true,status:"完成"}:p));goBack();}
@@ -961,7 +1289,7 @@ export default function App(){
     if(!proj)return;
     const taskData=proj.tasks.map(t=>({name:t.name,category:t.category,note:t.note}));
     const next=[...templates.filter(t=>t.name!==name),{name,tasks:taskData}];
-    setTemplates(next);scheduleSave(null,null,next);setShowTemplate(false);
+    setTemplates(next);setShowTemplate(false);
   }
   function applyTemplate(tpl){
     if(!proj)return;
@@ -993,14 +1321,17 @@ export default function App(){
   const displayId=editingId?customId:autoId;
 
   // 任務分類篩選
+  const liveDetail=taskDetail&&proj?proj.tasks.find(t=>t.id===taskDetail.id):null;
   const filteredTasks=(proj?.tasks||[]).filter(t=>taskCatFilter==="全部"||t.category===taskCatFilter);
   // groupedTasks removed (unused)
 
   if(loading)return(<div style={{minHeight:"100vh",background:C.bg,display:"flex",alignItems:"center",justifyContent:"center",flexDirection:"column",gap:10}}><div style={{fontSize:13,color:C.inkSoft,letterSpacing:"0.1em"}}>載入中…</div><div style={{fontSize:10,color:C.inkFaint}}>正在從 Google Sheets 讀取資料</div></div>);
 
+  if(loadError)return(<div style={{minHeight:"100vh",background:C.bg,display:"flex",alignItems:"center",justifyContent:"center",flexDirection:"column",gap:12,padding:16,textAlign:"center",fontFamily:"'微軟正黑體','Microsoft JhengHei',sans-serif"}}><div style={{fontSize:13,color:C.inkMid}}>資料讀取失敗：{loadError}</div><div style={{fontSize:11,color:C.inkFaint}}>為避免覆蓋既有資料，讀取成功前暫停編輯。</div><button onClick={loadAll} style={bSt(C.accent,C.accent,C.accentText)}>重新讀取</button></div>);
+
   return(
     <div style={{minHeight:"100vh",background:C.bg,color:C.ink,fontFamily:"'微軟正黑體','Microsoft JhengHei',sans-serif",display:"flex",flexDirection:"column"}}>
-      <SavingBadge saving={saving} error={saveError} syncing={syncing}/>
+      <SavingBadge saving={saving} error={saveError} syncing={syncing} onRetry={()=>{if(pendingSheets().length)runSave();else syncRemote();}}/>
 
       {/* Modals */}
       {modal==="color"&&<ColorPanel onClose={()=>setModal(null)} onApply={applyColor} currentHex={colorHex}/>}
@@ -1008,55 +1339,9 @@ export default function App(){
       {modal==="overdue"&&<OverdueModal projects={activeProjects} onClose={()=>setModal(null)}/>}
       {modal==="payment"&&<PaymentModal projects={activeProjects} onClose={()=>setModal(null)}/>}
       {modal==="repair"&&<RepairModal projects={[...activeProjects,...projects.filter(p=>p.archived)]} customRepairs={customRepairs} onClose={()=>setModal(null)} onUpdate={updateRepair}/>}
-      {taskDetail&&proj&&<TaskDetailModal task={taskDetail} onClose={()=>setTaskDetail(null)} onUpdate={t=>{updateTaskDetail(proj.id,t);setTaskDetail(t);}} members={members} onReorderSub={(fId,tId)=>{const next=reorderSubtasks(proj.id,taskDetail.id,fId,tId);if(next){const updatedP=next.find(p=>p.id===proj.id);const updatedT=updatedP?.tasks.find(t=>t.id===taskDetail.id);if(updatedT)setTaskDetail({...updatedT});}}} />}
+      {liveDetail&&<TaskDetailModal key={liveDetail.id} task={liveDetail} onClose={()=>setTaskDetail(null)} onUpdate={change=>updateTaskDetail(proj.id,liveDetail.id,change)} members={members} onReorderSub={(fId,tId)=>reorderSubtasks(proj.id,liveDetail.id,fId,tId)}/>}
       {/* 衝突解決 Modal */}
-      {conflict&&(
-        <Modal title="⚠️ 任務內容衝突" onClose={()=>setConflict(null)} wide>
-          <div style={{fontSize:12,color:C.inkSoft,marginBottom:16}}>
-            「{conflict.projName}」的任務「{conflict.local.name}」已被其他人修改，請選擇要保留哪個版本：
-          </div>
-          <div style={{display:"grid",gridTemplateColumns:"1fr 1fr",gap:12,marginBottom:16}}>
-            {/* 本地版本 */}
-            <div style={{background:C.bgSunk,border:`1px solid ${C.border}`,borderRadius:6,padding:"12px 14px"}}>
-              <div style={{fontSize:10,color:C.inkFaint,letterSpacing:"0.12em",marginBottom:8}}>你的版本</div>
-              {[["任務名稱",conflict.local.name],["負責人",(conflict.local.owners||[]).join("、")||"未指派"],["期限",conflict.local.due||"—"],["備註",conflict.local.note||"—"],["狀態",conflict.local.done?"完成":"進行中"]].map(([l,v])=>(
-                <div key={l} style={{marginBottom:5}}>
-                  <span style={{fontSize:10,color:C.inkFaint}}>{l}：</span>
-                  <span style={{fontSize:11,color:C.ink}}>{v}</span>
-                </div>
-              ))}
-              <div style={{fontSize:9,color:C.inkFaint,marginTop:8}}>修改時間：{conflict.local.updatedAt?new Date(conflict.local.updatedAt).toLocaleString("zh-TW"):"—"}</div>
-            </div>
-            {/* 遠端版本 */}
-            <div style={{background:C.bgSunk,border:`1px solid ${C.accent}`,borderRadius:6,padding:"12px 14px"}}>
-              <div style={{fontSize:10,color:C.accent,letterSpacing:"0.12em",marginBottom:8}}>對方的版本</div>
-              {[["任務名稱",conflict.remote.name],["負責人",(conflict.remote.owners||[]).join("、")||"未指派"],["期限",conflict.remote.due||"—"],["備註",conflict.remote.note||"—"],["狀態",conflict.remote.done?"完成":"進行中"]].map(([l,v])=>(
-                <div key={l} style={{marginBottom:5}}>
-                  <span style={{fontSize:10,color:C.inkFaint}}>{l}：</span>
-                  <span style={{fontSize:11,color:C.ink}}>{v}</span>
-                </div>
-              ))}
-              <div style={{fontSize:9,color:C.inkFaint,marginTop:8}}>修改時間：{conflict.remote.updatedAt?new Date(conflict.remote.updatedAt).toLocaleString("zh-TW"):"—"}</div>
-            </div>
-          </div>
-          <div style={{display:"flex",gap:8,justifyContent:"flex-end"}}>
-            <button onClick={()=>{
-              // 保留我的版本
-              const now=new Date().toISOString();
-              const resolved={...conflict.local,updatedAt:now};
-              const next=projects.map(p=>p.id===conflict.pid?{...p,tasks:p.tasks.map(t=>t.id===conflict.tid?resolved:t)}:p);
-              updateProjects(next);
-              setConflict(null);
-            }} style={bSt()}>保留我的版本</button>
-            <button onClick={()=>{
-              // 接受對方版本，寫回 Sheets
-              const next=projects.map(p=>p.id===conflict.pid?{...p,tasks:p.tasks.map(t=>t.id===conflict.tid?conflict.remote:t)}:p);
-              updateProjects(next);
-              setConflict(null);
-            }} style={bSt(C.accent,C.accent,C.accentText)}>接受對方版本</button>
-          </div>
-        </Modal>
-      )}
+      {conflicts.length>0&&<ConflictModal conflict={conflicts[0]} count={conflicts.length} onResolve={resolveConflict}/>}
       {showAdminLogin&&(
         <Modal title="管理員登入" onClose={()=>{setShowAdminLogin(false);setAdminPwInput("");setAdminPwError(false);}}>
           <div style={{display:"flex",flexDirection:"column",gap:12}}>
@@ -1092,7 +1377,7 @@ export default function App(){
           <button onClick={()=>window.open(window.location.href,"wd-float","width=420,height=640,resizable=yes,scrollbars=yes,toolbar=no,menubar=no,location=no,status=no")} style={{background:"none",border:"none",color:C.inkMid,cursor:"pointer",padding:"6px 8px",fontSize:13,fontFamily:"'微軟正黑體','Microsoft JhengHei',sans-serif",letterSpacing:"0.02em"}} title="開啟小視窗">⊞&#xFE0E;</button>
           <div style={{position:"relative"}} ref={funcRef}>
             <button onClick={()=>setShowFuncMenu(!showFuncMenu)} style={{background:"none",border:"none",color:C.inkMid,cursor:"pointer",padding:"6px 10px",fontSize:14,fontFamily:"'微軟正黑體','Microsoft JhengHei',sans-serif"}}>⚙&#xFE0E;</button>
-            {showFuncMenu&&(<div style={{position:"absolute",right:0,top:"calc(100% + 6px)",background:C.bgRaised,border:`1px solid ${C.border}`,borderRadius:6,minWidth:140,boxShadow:"0 4px 16px rgba(0,0,0,0.12)",zIndex:30}}>{[{icon:"🎨",label:"調整配色",action:()=>{setModal("color");setShowFuncMenu(false);}},{icon:"👥",label:"人員管理",action:()=>{setModal("member");setShowFuncMenu(false);}},{icon:"🔄",label:"重新整理",action:()=>{loadAll(true,true);setShowFuncMenu(false);}},{icon:isAdmin?"🔓":"🔐",label:isAdmin?"登出管理員":"管理員登入",action:()=>{if(isAdmin){setIsAdmin(false);}else{setShowAdminLogin(true);}setShowFuncMenu(false);}}].map(item=>(<button key={item.label} onClick={item.action} style={{display:"flex",alignItems:"center",gap:8,width:"100%",padding:"10px 14px",background:"none",border:"none",color:C.inkMid,cursor:"pointer",fontSize:12,textAlign:"left",fontFamily:"'微軟正黑體','Microsoft JhengHei',sans-serif"}}><span>{item.icon}</span><span>{item.label}</span></button>))}</div>)}
+            {showFuncMenu&&(<div style={{position:"absolute",right:0,top:"calc(100% + 6px)",background:C.bgRaised,border:`1px solid ${C.border}`,borderRadius:6,minWidth:140,boxShadow:"0 4px 16px rgba(0,0,0,0.12)",zIndex:30}}>{[{icon:"🎨",label:"調整配色",action:()=>{setModal("color");setShowFuncMenu(false);}},{icon:"👥",label:"人員管理",action:()=>{setModal("member");setShowFuncMenu(false);}},{icon:"🔄",label:"重新整理",action:()=>{syncRemote();setShowFuncMenu(false);}},{icon:isAdmin?"🔓":"🔐",label:isAdmin?"登出管理員":"管理員登入",action:()=>{if(isAdmin){setIsAdmin(false);}else{setShowAdminLogin(true);}setShowFuncMenu(false);}}].map(item=>(<button key={item.label} onClick={item.action} style={{display:"flex",alignItems:"center",gap:8,width:"100%",padding:"10px 14px",background:"none",border:"none",color:C.inkMid,cursor:"pointer",fontSize:12,textAlign:"left",fontFamily:"'微軟正黑體','Microsoft JhengHei',sans-serif"}}><span>{item.icon}</span><span>{item.label}</span></button>))}</div>)}
           </div>
         </div>
       </header>
@@ -1174,7 +1459,7 @@ export default function App(){
           </div>
 
           {/* 里程碑 */}
-          <MilestonePanel milestones={proj.milestones||{design:defaultDesignMS(),construction:defaultConstructionMS()}} onChange={ms=>updateMilestones(proj.id,ms)}/>
+          <MilestonePanel key={proj.id} milestones={proj.milestones||{design:defaultDesignMS(),construction:defaultConstructionMS()}} onChange={(from,to)=>updateMilestones(proj.id,from,to)}/>
 
           {/* 狀態 + 操作 */}
           <div style={{display:"flex",gap:6,marginBottom:12,alignItems:"center",flexWrap:"wrap"}}>
@@ -1286,7 +1571,7 @@ export default function App(){
 
       <footer style={{background:C.bgSunk,borderTop:`1px solid ${C.border}`,padding:"9px 16px",display:"flex",justifyContent:"space-between",fontSize:10,color:C.inkFaint,letterSpacing:"0.08em"}}>
         <span>何為設計有限公司 · whatis Design</span>
-        <span>工作進度追蹤系統 v0.6{saving?" · 儲存中…":""}</span>
+        <span>工作進度追蹤系統 v0.7{saving?" · 儲存中…":""}</span>
       </footer>
     </div>
   );
@@ -1298,6 +1583,7 @@ function AdminTaskTab({tasks,members,onAdd,onToggle,onUpdate,onDelete}){
   const[newTask,setNewTask]=useState({name:"",owners:[],due:"",note:""});
   const[editId,setEditId]=useState(null);
   const[editData,setEditData]=useState(null);
+  const editStart=useRef(null); // 開啟編輯時的內容
   const[confirmId,setConfirmId]=useState(null);
   const today=new Date().toISOString().slice(0,10);
   const active=[...tasks.filter(t=>!t.done).sort((a,b)=>{if(!a.due)return 1;if(!b.due)return -1;return a.due.localeCompare(b.due);})];
@@ -1376,7 +1662,7 @@ function AdminTaskTab({tasks,members,onAdd,onToggle,onUpdate,onDelete}){
                   </div>
                 </Field>
                 <div style={{display:"flex",gap:6,justifyContent:"flex-end"}}>
-                  <button type="button" onClick={()=>{onUpdate(t.id,editData);setEditId(null);setEditData(null);}} style={bSt(C.accent,C.accent,C.accentText)}>儲存</button>
+                  <button type="button" onClick={()=>{const changes=changedFields(editStart.current,editData);if(Object.keys(changes).length)onUpdate(t.id,changes);setEditId(null);setEditData(null);}} style={bSt(C.accent,C.accent,C.accentText)}>儲存</button>
                   <button type="button" onClick={()=>{setEditId(null);setEditData(null);}} style={bSt()}>取消</button>
                 </div>
               </div>
@@ -1390,7 +1676,7 @@ function AdminTaskTab({tasks,members,onAdd,onToggle,onUpdate,onDelete}){
                 </div>
                 <span style={{flex:1,fontSize:13,color:C.ink,fontWeight:500}}>{t.name}</span>
                 {overdue&&<span style={{fontSize:10,color:C.warn}}>⚠ 逾期</span>}
-                <button type="button" onClick={()=>{setEditId(t.id);setEditData({name:t.name,owners:t.owners||[],due:t.due||"",note:t.note||""});setConfirmId(null);}} style={{background:"none",border:"none",color:C.inkFaint,cursor:"pointer",fontSize:13,padding:"2px 3px"}}>✎</button>
+                <button type="button" onClick={()=>{editStart.current={name:t.name,owners:t.owners||[],due:t.due||"",note:t.note||""};setEditId(t.id);setEditData(editStart.current);setConfirmId(null);}} style={{background:"none",border:"none",color:C.inkFaint,cursor:"pointer",fontSize:13,padding:"2px 3px"}}>✎</button>
                 {confirmId===t.id
                   ?<><button type="button" onClick={()=>{onDelete(t.id);setConfirmId(null);}} style={{background:"none",border:"none",color:C.warn,cursor:"pointer",fontSize:10,padding:"2px 3px"}}>確認</button>
                     <button type="button" onClick={()=>setConfirmId(null)} style={{background:"none",border:"none",color:C.inkFaint,cursor:"pointer",fontSize:12,padding:"2px 3px"}}>✕</button></>
@@ -1424,6 +1710,10 @@ function AdminTaskTab({tasks,members,onAdd,onToggle,onUpdate,onDelete}){
 }
 
 // ─── RepairTab 元件 ──────────────────────────────────────────
+function startRepairEdit(r){
+  const form={projectId:r.projId,desc:r.desc,note:r.note||"",assignedDate:r.assignedDate||"",owner:r.owner||"",status:r.status};
+  return{...form,_orig:form};
+}
 function RepairTab({
   projects,
   customRepairs,
@@ -1460,11 +1750,13 @@ function RepairTab({
   }
 
   function handleSaveEdit(r){
-    if(editRepairData.projectId!==r.projId){
-      // 換案件：同時傳入兩個操作讓父元件一次性完成
-      onMoveRepair(r.projId,r.id,editRepairData);
-    }else{
-      onUpdate(r.projId,r.id,editRepairData);
+    const{_orig,...form}=editRepairData;
+    const changes=changedFields(_orig,form);
+    if(changes.projectId){
+      // 換案件：以最新內容加上本次修改，一次完成移除與新增
+      onMoveRepair(r.projId,r.id,{desc:r.desc,note:r.note,status:r.status,assignedDate:r.assignedDate,owner:r.owner,...changes});
+    }else if(Object.keys(changes).length){
+      onUpdate(r.projId,r.id,changes);
     }
     setEditRepairId(null);setEditRepairData(null);
   }
@@ -1511,9 +1803,9 @@ function RepairTab({
       {!sorted.length&&<div style={{padding:"32px",textAlign:"center",color:C.inkFaint,fontSize:12}}>尚無修繕記錄</div>}
       <div style={{display:"flex",flexDirection:"column",gap:6}}>
         {active.length>0&&<div style={{fontSize:9,color:C.inkFaint,letterSpacing:"0.12em",marginBottom:2}}>進行中（{active.length}）</div>}
-        {active.map(r=><RepairCard key={`${r.projId}-${r.id}`} r={r} projects={projects} members={members} isEditing={editRepairId===`${r.projId}-${r.id}`} editData={editRepairData} setEditData={setEditRepairData} onStartEdit={()=>{setEditRepairId(`${r.projId}-${r.id}`);setEditRepairData({projectId:r.projId,desc:r.desc,note:r.note||"",assignedDate:r.assignedDate||"",owner:r.owner||"",status:r.status});setConfirmRepairId(null);}} onSave={()=>handleSaveEdit(r)} onCancel={()=>{setEditRepairId(null);setEditRepairData(null);}} onStatusChange={s=>onUpdate(r.projId,r.id,{status:s})} onDelete={()=>onDelete(r.projId,r.id)} confirmId={confirmRepairId} setConfirmId={setConfirmRepairId}/>)}
+        {active.map(r=><RepairCard key={`${r.projId}-${r.id}`} r={r} projects={projects} members={members} isEditing={editRepairId===`${r.projId}-${r.id}`} editData={editRepairData} setEditData={setEditRepairData} onStartEdit={()=>{setEditRepairId(`${r.projId}-${r.id}`);setEditRepairData(startRepairEdit(r));setConfirmRepairId(null);}} onSave={()=>handleSaveEdit(r)} onCancel={()=>{setEditRepairId(null);setEditRepairData(null);}} onStatusChange={s=>onUpdate(r.projId,r.id,{status:s})} onDelete={()=>onDelete(r.projId,r.id)} confirmId={confirmRepairId} setConfirmId={setConfirmRepairId}/>)}
         {done.length>0&&<div style={{fontSize:9,color:C.inkFaint,letterSpacing:"0.12em",marginTop:8,marginBottom:2}}>已完成（{done.length}）</div>}
-        {done.map(r=><RepairCard key={`${r.projId}-${r.id}`} r={r} projects={projects} members={members} isEditing={editRepairId===`${r.projId}-${r.id}`} editData={editRepairData} setEditData={setEditRepairData} onStartEdit={()=>{setEditRepairId(`${r.projId}-${r.id}`);setEditRepairData({projectId:r.projId,desc:r.desc,note:r.note||"",assignedDate:r.assignedDate||"",owner:r.owner||"",status:r.status});setConfirmRepairId(null);}} onSave={()=>handleSaveEdit(r)} onCancel={()=>{setEditRepairId(null);setEditRepairData(null);}} onStatusChange={s=>onUpdate(r.projId,r.id,{status:s})} onDelete={()=>onDelete(r.projId,r.id)} confirmId={confirmRepairId} setConfirmId={setConfirmRepairId}/>)}
+        {done.map(r=><RepairCard key={`${r.projId}-${r.id}`} r={r} projects={projects} members={members} isEditing={editRepairId===`${r.projId}-${r.id}`} editData={editRepairData} setEditData={setEditRepairData} onStartEdit={()=>{setEditRepairId(`${r.projId}-${r.id}`);setEditRepairData(startRepairEdit(r));setConfirmRepairId(null);}} onSave={()=>handleSaveEdit(r)} onCancel={()=>{setEditRepairId(null);setEditRepairData(null);}} onStatusChange={s=>onUpdate(r.projId,r.id,{status:s})} onDelete={()=>onDelete(r.projId,r.id)} confirmId={confirmRepairId} setConfirmId={setConfirmRepairId}/>)}
       </div>
     </div>
   );
