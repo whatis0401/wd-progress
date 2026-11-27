@@ -4,6 +4,7 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="theme-color" content="#111111">
+<meta name="wd-version" content="0.9.1">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="default">
@@ -95,6 +96,14 @@ button.stat:hover{border-color:var(--muted)}
 .info{display:grid;grid-template-columns:repeat(auto-fit,minmax(130px,1fr));gap:10px}
 .info div span{display:block;font-size:11px;color:var(--muted);letter-spacing:.08em}
 .note{font-size:12px;color:var(--muted);background:var(--sunk);padding:7px 10px;border-radius:var(--r);white-space:pre-wrap;overflow-wrap:anywhere}
+
+.note a,.sub-name a{color:inherit;text-decoration:underline;overflow-wrap:anywhere}
+.btn.copy{padding:0 6px;margin-left:4px;font-size:11px}
+.ver{font-size:10px;color:var(--muted);text-align:right;padding:16px 0 4px}
+#update{position:fixed;left:50%;transform:translateX(-50%);bottom:calc(16px + env(safe-area-inset-bottom));z-index:60;display:flex;gap:12px;align-items:center;white-space:nowrap;
+  background:var(--surface);border:1px solid var(--muted);border-radius:var(--r);padding:10px 14px;font-size:13px}
+#update[hidden]{display:none}
+body:has(#update:not([hidden])) #toast{bottom:calc(80px + env(safe-area-inset-bottom,0px))}
 
 .ms-list{display:flex;flex-wrap:wrap;gap:6px}
 .ms{display:flex;align-items:center;gap:6px;padding:5px 10px;border:1px solid var(--border);border-radius:var(--r);background:var(--sunk);font-size:12px}
@@ -196,10 +205,12 @@ input[type=checkbox]{width:16px;height:16px;accent-color:var(--ok);flex-shrink:0
   </div>
 </header>
 <div id="banner" hidden></div>
-<main><div class="wrap" id="app"></div></main>
+<div id="newapp" style="padding:8px 16px;font-size:12px;border-bottom:1px solid var(--border);flex-shrink:0">新版工作進度 App 已推出（電腦、手機同一介面）。<a href="/" target="_blank" rel="noopener" style="color:var(--fg);font-weight:700">開啟新版</a></div>
+<main><div class="wrap" id="app"></div><div class="wrap ver">WD 看板 v0.9.1</div></main>
 <div class="overlay" id="modal" hidden></div>
 <div class="overlay center" id="dlg" hidden></div>
 <div id="toast" role="status"></div>
+<div id="update" role="status" hidden><span>系統有新版本</span><button class="btn primary" type="button" data-act="reload">重新整理</button></div>
 <div id="gate" hidden>
   <div class="gate-box" role="dialog" aria-label="團隊通行碼">
     <div class="gate-brand">whatis Design</div>
@@ -238,6 +249,39 @@ const defaultMilestones = () => ({
 // ═══ 小工具 ═════════════════════════════════════════════════
 const $ = s => document.querySelector(s);
 const esc = v => String(v ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const LINK_RE=/(https?:\/\/(?:[\/=][㐀-鿿]+|[A-Za-z0-9\-._~:\/?#\[\]@!$&'()*+,;=%|{}^])+)|(?:smb|afp|file):\/\/[^\s"<>，。；]+|\\\\[^\\\s"<>|，。；]+(?:\\[^"<>|\r\n，。；]*)?|[A-Za-z]:\\[^"<>|\r\n，。；]*/g;
+// 將文字拆成一般文字、網址（可點擊）、伺服器／本機路徑（可複製）
+function splitLinks(text){
+  const s=String(text??""),out=[],re=new RegExp(LINK_RE.source,"g");let last=0,m;
+  while((m=re.exec(s))){
+    const type=m[1]?"url":"path";let v=m[0];
+    if(type==="path"&&/^[A-Za-z]:/.test(v)&&/[A-Za-z]/.test(s[m.index-1]||""))continue;
+    if(type==="path")v=v.trimEnd();
+    else{
+      const extra=(o,c)=>v.endsWith(c)&&v.split(o).length<v.split(c).length;
+      while(/[.,;:!?'*]$/.test(v)||extra("(",")")||extra("[","]")||extra("{","}"))v=v.slice(0,-1);
+      if(/^https?:\/*$/.test(v))continue;
+    }
+    if(m.index>last)out.push({type:"text",value:s.slice(last,m.index)});
+    out.push({type,value:v});last=m.index+v.length;re.lastIndex=last;
+  }
+  if(last<s.length)out.push({type:"text",value:s.slice(last)});
+  return out;
+}
+const hasLink=t=>splitLinks(t).some(p=>p.type!=="text");
+async function copyText(v){
+  try{await navigator.clipboard.writeText(v);return true;}
+  catch(e){
+    try{
+      const el=document.createElement("textarea");el.value=v;el.style.position="fixed";el.style.opacity="0";
+      document.body.appendChild(el);el.select();const ok=document.execCommand("copy");el.remove();return ok;
+    }catch(err){return false;}
+  }
+}
+const linkHTML = text => splitLinks(text).map(p =>
+  p.type==='url' ? `<a href="${esc(p.value)}" target="_blank" rel="noopener noreferrer">${esc(p.value)}</a>`
+  : p.type==='path' ? `${esc(p.value)}<button type="button" class="btn copy" data-act="copy-path" data-k="${esc(p.value)}">複製路徑</button>`
+  : esc(p.value)).join('');
 const clone = v => JSON.parse(JSON.stringify(v));
 const pad2 = n => String(n).padStart(2,'0');
 const todayStr = () => { const d = new Date(); return `${d.getFullYear()}-${pad2(d.getMonth()+1)}-${pad2(d.getDate())}`; };
@@ -588,6 +632,7 @@ const opAddTask = t => op('Tasks', `新增任務 ${t.name}`, rows => {
 const opTaskDone = (id, name, done) => op('Tasks', `${done?'完成':'取消完成'} ${name}`, (rows, ctx) => {
   const r = mustRow(rows,id,'任務');
   setCell(rows, r, 'done', done ? 'TRUE' : 'FALSE'); setCell(rows, r, 'updatedAt', ctx.now);
+  if (colIndex(rows[0], 'doneAt') >= 0) setCell(rows, r, 'doneAt', done ? todayStr() : ''); // 完成日期（新版 App 使用）
 });
 const opEditTask = (id, before, changes) => op('Tasks', `編輯任務 ${before.name}`, (rows, ctx) => {
   const r = mustRow(rows,id,'任務');
@@ -715,7 +760,8 @@ function taskHTML(t){
       </button>
     </div>
     ${open?`<div class="task-more">
-      ${t.note?`<div class="note">${esc(t.note)}</div>`:''}
+      ${hasLink(t.name)?`<div class="note">${linkHTML(t.name)}</div>`:''}
+      ${t.note?`<div class="note">${linkHTML(t.note)}</div>`:''}
       ${imgs(t.images)}
       ${t.subBroken?'<div class="small t-urgent">子任務資料格式異常，請至試算表檢查（此處不會覆寫）</div>':`
         ${subs.map(s=>{
@@ -726,7 +772,7 @@ function taskHTML(t){
               ?`<input class="inline" data-input="draft" data-key="ren:${esc(key)}" data-focus="ren:${esc(key)}" data-enter="sub-rename-save" data-id="${esc(t.id)}" data-sid="${esc(s.id)}" value="${esc(ui.drafts['ren:'+key] ?? s.name)}">
                 <button class="btn" data-act="sub-rename-save" data-id="${esc(t.id)}" data-sid="${esc(s.id)}">儲存</button>
                 <button class="x" data-act="sub-rename-cancel" aria-label="取消">×</button>`
-              :`<span class="sub-name">${esc(s.name)}</span>
+              :`<span class="sub-name">${linkHTML(s.name)}</span>
                 <button class="x" data-act="sub-rename" data-id="${esc(t.id)}" data-sid="${esc(s.id)}" aria-label="改名">✎</button>
                 <button class="x" data-act="sub-del" data-id="${esc(t.id)}" data-sid="${esc(s.id)}" aria-label="刪除子任務">×</button>`}
           </div>${imgs(s.images)}`;
@@ -781,7 +827,7 @@ function detailHTML(p){
         <div><span>開始</span>${fmtDate(p.start)}</div>
         <div><span>預計完成</span>${fmtDate(p.end)} ${end}</div>
       </div>
-      ${p.clientDetail?`<div class="note">${esc(p.clientDetail)}</div>`:''}
+      ${p.clientDetail?`<div class="note">${linkHTML(p.clientDetail)}</div>`:''}
       <div class="row">${progress(p.tasks)}<span class="xs muted">${p.tasks.filter(t=>t.done).length}/${p.tasks.length} 完成</span></div>
       <div class="chips">${STATUS_LIST.map(s=>`<button class="chip ${p.status===s?'on':''}" data-act="status" data-k="${s}">${s}</button>`).join('')}</div>
     </section>
@@ -1080,6 +1126,8 @@ const actions = {
   },
   'ms-add': b => { ui.ms.draft[b.dataset.type].push({id:newId(), label:'新里程碑', done:false}); render(); },
   'ms-remove': b => { const t = b.dataset.type; ui.ms.draft[t] = ui.ms.draft[t].filter(x=>String(x.id)!==b.dataset.id); render(); },
+  reload: () => location.reload(),
+  'copy-path': async b => { toast(await copyText(b.dataset.k) ? '已複製路徑' : '複製失敗，請手動選取'); },
   dtab: b => { ui.dtab = b.dataset.k; render(); },
   cat: b => { ui.cat = b.dataset.k; render(); },
   'cat-collapse': b => { const c = b.dataset.k; ui.collapsed.has(c) ? ui.collapsed.delete(c) : ui.collapsed.add(c); render(); },
@@ -1166,6 +1214,21 @@ matchMedia('(prefers-color-scheme: light)').addEventListener?.('change', applyTh
 if (isIOS && !isStandalone()) $('#install-btn').hidden = false;
 if ('serviceWorker' in navigator)
   navigator.serviceWorker.register('/kanban-sw.js', {scope:'/kanban.html'}).catch(e => console.warn('SW 註冊失敗', e));
+
+// ═══ 新版本提示 ═════════════════════════════════════════════
+const versionOf = html => (html.match(/<meta name="wd-version" content="([^"]+)"/)||[])[1];
+async function checkVersion(){
+  if (document.hidden) return;
+  try {
+    const r = await fetch(`/kanban.html?v=${Date.now()}`, {cache:'no-store'});
+    if (!r.ok) return;
+    const latest = versionOf(await r.text()), current = $('meta[name="wd-version"]').content;
+    if (latest && latest !== current) $('#update').hidden = false;
+  } catch(e) { console.warn(e); }
+}
+document.addEventListener('visibilitychange', checkVersion);
+setInterval(checkVersion, 5*60*1000);
+checkVersion();
 
 // ═══ 啟動 ═══════════════════════════════════════════════════
 $('#gate-ok').addEventListener('click', submitGate);
