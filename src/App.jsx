@@ -2,6 +2,44 @@ import { useState, useEffect, useRef, useCallback } from "react";
 
 // ─── Apps Script API ──────────────────────────────────────────
 const GAS_URL = "https://script.google.com/macros/s/AKfycbwsiomxJ5rB8dVRciy8OGmU6b0R6dunX8mnXWDwgzhVgwytTu6mOu6DbeBVYC7CRc2tTw/exec";
+// ─── 身分驗證 ─────────────────────────────────────────────────
+// 通行碼只存在使用者裝置與 Apps Script 指令碼屬性，原始碼不含任何密碼
+const KEY_STORE="wd_team_key";
+let memKey="";
+const getKey=()=>{try{return localStorage.getItem(KEY_STORE)||memKey;}catch(e){return memKey;}};
+const setKey=k=>{memKey=k;try{if(k)localStorage.setItem(KEY_STORE,k);else localStorage.removeItem(KEY_STORE);}catch(e){}};
+const AUTH_TEXT={AUTH_REQUIRED:"需要團隊通行碼",AUTH_FAILED:"團隊通行碼不正確",SERVER_NOT_CONFIGURED:"後端尚未完成密碼設定"};
+class AuthError extends Error{constructor(code){super(AUTH_TEXT[code]);this.code=code;}}
+let authListener=null;
+let backendCache=null; // {at, promise}
+
+const postGas=body=>gasFetch(GAS_URL,{method:"POST",headers:{"Content-Type":"text/plain"},body:JSON.stringify(body)});
+// 後端是否支援驗證。舊版後端會把這個請求當成一般讀取，因此不會產生任何寫入
+function backendHasAuth(){
+  const c=backendCache;
+  if(c&&(c.value===true||Date.now()-c.at<60000))return c.promise;
+  const entry={at:Date.now(),value:null};
+  entry.promise=gasFetch(`${GAS_URL}?action=authStatus&sheet=Members&_=${Date.now()}`,{cache:"no-store"})
+    .then(r=>(entry.value=!!(r&&r.wdAuth===1)))
+    .catch(e=>{if(backendCache===entry)backendCache=null;throw e;});
+  backendCache=entry;
+  return entry.promise;
+}
+const authCode=res=>res&&res.success===false&&AUTH_TEXT[res.error]?res.error:"";
+function rejectAuth(code){if(authListener)authListener(code);throw new AuthError(code);}
+// 所有後端請求的單一入口：新版後端附帶通行碼，舊版後端維持原格式
+async function gasCall(body,legacyGetUrl){
+  for(let attempt=0;;attempt++){
+    const secured=await backendHasAuth();
+    const res=secured?await postGas({...body,key:getKey()})
+      :legacyGetUrl?await gasFetch(legacyGetUrl,{cache:"no-store"}):await postGas(body);
+    const code=authCode(res);
+    if(!code)return res;
+    if(!secured&&attempt===0){backendCache=null;continue;} // 後端剛升級，重新偵測
+    rejectAuth(code);
+  }
+}
+
 async function uploadImage(file){
   return new Promise((resolve,reject)=>{
     const reader=new FileReader();
@@ -10,13 +48,7 @@ async function uploadImage(file){
         const base64=e.target.result.split(",")[1];
         const mimeType=file.type;
         const fileName=`wd_${Date.now()}_${file.name}`;
-        const res=await fetch(GAS_URL,{
-          method:"POST",
-          headers:{"Content-Type":"text/plain"},
-          body:JSON.stringify({action:"uploadImage",base64,fileName,mimeType})
-        });
-        const data=await res.json();
-        resolve(data);
+        resolve(await gasCall({action:"uploadImage",base64,fileName,mimeType}));
       }catch(err){reject(err);}
     };
     reader.readAsDataURL(file);
@@ -25,11 +57,7 @@ async function uploadImage(file){
 
 async function deleteImage(fileId){
   try{
-    await fetch(GAS_URL,{
-      method:"POST",
-      headers:{"Content-Type":"text/plain"},
-      body:JSON.stringify({action:"deleteImage",fileId})
-    });
+    await gasCall({action:"deleteImage",fileId});
   }catch(e){
     // 即使 Drive 刪除失敗，也不影響資料庫記錄移除
     console.warn("Drive delete failed:",e);
@@ -48,9 +76,9 @@ async function gasFetch(url,options){
     throw e;
   }finally{clearTimeout(timer);}
 }
-async function sheetGet(s){return gasFetch(`${GAS_URL}?sheet=${encodeURIComponent(s)}&_=${Date.now()}`,{cache:"no-store"});}
+async function sheetGet(s){return gasCall({action:"read",readSheet:s},`${GAS_URL}?sheet=${encodeURIComponent(s)}&_=${Date.now()}`);}
 async function sheetPut(s,v){
-  const res=await gasFetch(GAS_URL,{method:"POST",headers:{"Content-Type":"text/plain"},body:JSON.stringify({sheet:s,values:v})});
+  const res=await gasCall({sheet:s,values:v});
   if(res&&(res.success===false||res.error))throw new Error(String(res.error||"寫入失敗"));
   return res;
 }
@@ -59,7 +87,7 @@ async function readSheets(names,strict){
   const out={};
   await Promise.all(names.map(async s=>{
     try{out[s]=checkSheet(s,await sheetGet(s));}
-    catch(e){if(strict||!OPTIONAL_SHEETS.includes(s))throw e;console.warn(e);}
+    catch(e){if(strict||e instanceof AuthError||!OPTIONAL_SHEETS.includes(s))throw e;console.warn(e);}
   }));
   return out;
 }
@@ -443,7 +471,6 @@ let C=buildColors((()=>{try{return localStorage.getItem("wd_colorHex")||DEFAULT_
 
 // ─── 常數 ─────────────────────────────────────────────────────
 const STATUS_LIST=["規劃中","進行中","暫停","完成"];
-const ADMIN_PASSWORD="whatis2601";
 const REPAIR_STATUS=["待安排","已安排","處理中","已完成"];
 const TASK_CATEGORIES=["設計","工程","行政"];
 const SHORT=n=>(n&&n.length>1)?n.slice(1):n||"?";
@@ -988,6 +1015,69 @@ function EditTaskRow({task,onSave,onCancel,members}){
 const EMPTY_DATA={projects:[],members:[],templates:[],customRepairs:[],adminTasks:[]};
 
 // ─── 主元件 ──────────────────────────────────────────────────
+// ─── 通行碼畫面 ───────────────────────────────────────────────
+function KeyGate({code,onDone}){
+  const[value,setValue]=useState("");
+  const[busy,setBusy]=useState(false);
+  const[msg,setMsg]=useState("");
+  async function submit(){
+    const k=value.trim();
+    if(!k||busy)return;
+    setBusy(true);setMsg("");
+    try{
+      const res=await postGas({action:"login",key:k});
+      if(res&&res.success===true){setKey(k);onDone();return;}
+      setMsg(AUTH_TEXT[res&&res.error]||"驗證失敗，請稍後再試");
+    }catch(e){setMsg(e.message||"連線失敗");}
+    setBusy(false);
+  }
+  return(
+    <div style={{position:"fixed",inset:0,zIndex:300,background:C.bg,display:"flex",alignItems:"center",justifyContent:"center",padding:16,fontFamily:"'微軟正黑體','Microsoft JhengHei',sans-serif"}}>
+      <div role="dialog" aria-label="團隊通行碼" style={{width:"100%",maxWidth:320,background:C.bgRaised,border:`1px solid ${C.border}`,borderRadius:6,padding:20,display:"flex",flexDirection:"column",gap:12}}>
+        <div style={{fontSize:11,letterSpacing:"0.12em",color:C.inkSoft}}>whatis Design</div>
+        <div style={{fontSize:14,color:C.ink}}>請輸入團隊通行碼</div>
+        <div style={{fontSize:11,color:C.inkSoft}}>{code==="AUTH_REQUIRED"?"每台裝置只需輸入一次。":AUTH_TEXT[code]}</div>
+        <input type="password" autoComplete="current-password" aria-label="通行碼" value={value} autoFocus
+          onChange={e=>{setValue(e.target.value);setMsg("");}} onKeyDown={e=>{if(e.key==="Enter")submit();}} style={iSt()}/>
+        {msg&&<div style={{fontSize:11,color:C.warn}}>{msg}</div>}
+        <button type="button" onClick={submit} disabled={busy} style={bSt(C.accent,C.accent,C.accentText)}>{busy?"驗證中…":"確認"}</button>
+      </div>
+    </div>
+  );
+}
+
+function AdminLogin({onClose,onSuccess}){
+  const[value,setValue]=useState("");
+  const[busy,setBusy]=useState(false);
+  const[msg,setMsg]=useState("");
+  async function submit(){
+    if(!value||busy)return;
+    setBusy(true);setMsg("");
+    try{
+      if(!await backendHasAuth()){setMsg("後端尚未更新，暫時無法驗證管理員密碼");setBusy(false);return;}
+      const res=await gasCall({action:"checkAdmin",adminKey:value});
+      if(res&&res.success===true){onSuccess();return;}
+      setMsg(res&&res.error==="ADMIN_FAILED"?"密碼錯誤，請再試一次":res&&res.error==="ADMIN_NOT_CONFIGURED"?"後端尚未設定管理員密碼":"驗證失敗，請稍後再試");
+    }catch(e){setMsg(e.message||"連線失敗");}
+    setBusy(false);
+  }
+  return(
+    <Modal title="管理員登入" onClose={onClose}>
+      <div style={{display:"flex",flexDirection:"column",gap:12}}>
+        <Field label="請輸入管理員密碼">
+          <input type="password" value={value} onChange={e=>{setValue(e.target.value);setMsg("");}}
+            onKeyDown={e=>{if(e.key==="Enter")submit();}} placeholder="輸入密碼" style={iSt()} autoFocus/>
+        </Field>
+        {msg&&<div style={{fontSize:11,color:C.warn}}>{msg}</div>}
+        <div style={{display:"flex",gap:8,justifyContent:"flex-end"}}>
+          <button onClick={onClose} style={bSt()}>取消</button>
+          <button onClick={submit} disabled={busy} style={bSt(C.accent,C.accent,C.accentText)}>{busy?"驗證中…":"登入"}</button>
+        </div>
+      </div>
+    </Modal>
+  );
+}
+
 export default function App(){
   const[colorHex,setColorHex]=useState(()=>{try{return localStorage.getItem("wd_colorHex")||DEFAULT_HEX;}catch(e){return DEFAULT_HEX;}});
   const[data,setData]=useState(EMPTY_DATA);
@@ -1020,8 +1110,7 @@ export default function App(){
   const[showAddRepair,setShowAddRepair]=useState(false);
   const[isAdmin,setIsAdmin]=useState(false);
   const[showAdminLogin,setShowAdminLogin]=useState(false);
-  const[adminPwInput,setAdminPwInput]=useState("");
-  const[adminPwError,setAdminPwError]=useState(false);
+  const[authCodeNeeded,setAuthCodeNeeded]=useState(""); // 非空字串時顯示通行碼畫面
   const[taskCatFilter,setTaskCatFilter]=useState("全部");
   const[collapsedCats,setCollapsedCats]=useState({});
   const[showEditInfo,setShowEditInfo]=useState(false);
@@ -1043,7 +1132,7 @@ export default function App(){
   useEffect(()=>{setTimeout(()=>setMounted(true),60);},[]);
   useEffect(()=>{C=buildColors(colorHex);setMounted(m=>!m);setTimeout(()=>setMounted(m=>!m),10);},[colorHex]);
   useEffect(()=>{function h(e){if(funcRef.current&&!funcRef.current.contains(e.target))setShowFuncMenu(false);}document.addEventListener("mousedown",h);return()=>document.removeEventListener("mousedown",h);},[]);
-  useEffect(()=>{loadAll();},[]);
+  useEffect(()=>{authListener=setAuthCodeNeeded;loadAll();return()=>{authListener=null;};},[]);
   useEffect(()=>{if(members.length>0&&(newTask.owners||[]).length===0)setNewTask(t=>({...t,owners:[members[0]]}));},[members]);
   // 目前檢視的案件若已被刪除，返回總覽
   useEffect(()=>{if(!loading&&view==="detail"&&selected&&!projects.some(p=>p.id===selected))goBack();},[projects,view,selected,loading]);
@@ -1325,12 +1414,28 @@ export default function App(){
   const filteredTasks=(proj?.tasks||[]).filter(t=>taskCatFilter==="全部"||t.category===taskCatFilter);
   // groupedTasks removed (unused)
 
+  // 通行碼通過後：尚未讀到資料就重新讀取，否則續傳未儲存的修改
+  function afterLogin(){
+    setAuthCodeNeeded("");
+    if(!baseRef.current)loadAll();
+    else if(pendingSheets().length)runSave();
+    else syncRemote();
+  }
+  const keyGate=authCodeNeeded?<KeyGate code={authCodeNeeded} onDone={afterLogin}/>:null;
+  function signOutDevice(){
+    if(pendingSheets().length||savingRef.current){setSaveError("尚有未儲存的變更，請待儲存完成後再清除通行碼");return;}
+    setKey("");window.location.reload();
+  }
+
+  if(keyGate&&!baseRef.current)return keyGate;
+
   if(loading)return(<div style={{minHeight:"100vh",background:C.bg,display:"flex",alignItems:"center",justifyContent:"center",flexDirection:"column",gap:10}}><div style={{fontSize:13,color:C.inkSoft,letterSpacing:"0.1em"}}>載入中…</div><div style={{fontSize:10,color:C.inkFaint}}>正在從 Google Sheets 讀取資料</div></div>);
 
   if(loadError)return(<div style={{minHeight:"100vh",background:C.bg,display:"flex",alignItems:"center",justifyContent:"center",flexDirection:"column",gap:12,padding:16,textAlign:"center",fontFamily:"'微軟正黑體','Microsoft JhengHei',sans-serif"}}><div style={{fontSize:13,color:C.inkMid}}>資料讀取失敗：{loadError}</div><div style={{fontSize:11,color:C.inkFaint}}>為避免覆蓋既有資料，讀取成功前暫停編輯。</div><button onClick={loadAll} style={bSt(C.accent,C.accent,C.accentText)}>重新讀取</button></div>);
 
   return(
     <div style={{minHeight:"100vh",background:C.bg,color:C.ink,fontFamily:"'微軟正黑體','Microsoft JhengHei',sans-serif",display:"flex",flexDirection:"column"}}>
+      {keyGate}
       <SavingBadge saving={saving} error={saveError} syncing={syncing} onRetry={()=>{if(pendingSheets().length)runSave();else syncRemote();}}/>
 
       {/* Modals */}
@@ -1342,22 +1447,7 @@ export default function App(){
       {liveDetail&&<TaskDetailModal key={liveDetail.id} task={liveDetail} onClose={()=>setTaskDetail(null)} onUpdate={change=>updateTaskDetail(proj.id,liveDetail.id,change)} members={members} onReorderSub={(fId,tId)=>reorderSubtasks(proj.id,liveDetail.id,fId,tId)}/>}
       {/* 衝突解決 Modal */}
       {conflicts.length>0&&<ConflictModal conflict={conflicts[0]} count={conflicts.length} onResolve={resolveConflict}/>}
-      {showAdminLogin&&(
-        <Modal title="管理員登入" onClose={()=>{setShowAdminLogin(false);setAdminPwInput("");setAdminPwError(false);}}>
-          <div style={{display:"flex",flexDirection:"column",gap:12}}>
-            <Field label="請輸入管理員密碼">
-              <input type="password" value={adminPwInput} onChange={e=>{setAdminPwInput(e.target.value);setAdminPwError(false);}}
-                onKeyDown={e=>{if(e.key==="Enter"){if(adminPwInput===ADMIN_PASSWORD){setIsAdmin(true);setShowAdminLogin(false);setAdminPwInput("");}else{setAdminPwError(true);}}}}
-                placeholder="輸入密碼" style={iSt()} autoFocus/>
-            </Field>
-            {adminPwError&&<div style={{fontSize:11,color:C.warn}}>密碼錯誤，請再試一次</div>}
-            <div style={{display:"flex",gap:8,justifyContent:"flex-end"}}>
-              <button onClick={()=>{setShowAdminLogin(false);setAdminPwInput("");setAdminPwError(false);}} style={bSt()}>取消</button>
-              <button onClick={()=>{if(adminPwInput===ADMIN_PASSWORD){setIsAdmin(true);setShowAdminLogin(false);setAdminPwInput("");}else{setAdminPwError(true);}}} style={bSt(C.accent,C.accent,C.accentText)}>登入</button>
-            </div>
-          </div>
-        </Modal>
-      )}
+      {showAdminLogin&&<AdminLogin onClose={()=>setShowAdminLogin(false)} onSuccess={()=>{setIsAdmin(true);setShowAdminLogin(false);}}/>}
       {showEditInfo&&proj&&<EditInfoModal proj={proj} onClose={()=>setShowEditInfo(false)} onSave={f=>saveEditInfo(proj.id,f)}/>}
       {showTemplate&&proj&&<TemplateModal proj={proj} templates={templates} onClose={()=>setShowTemplate(false)} onSaveTemplate={saveTemplate} onApplyTemplate={applyTemplate}/>}
 
@@ -1377,7 +1467,7 @@ export default function App(){
           <button onClick={()=>window.open(window.location.href,"wd-float","width=420,height=640,resizable=yes,scrollbars=yes,toolbar=no,menubar=no,location=no,status=no")} style={{background:"none",border:"none",color:C.inkMid,cursor:"pointer",padding:"6px 8px",fontSize:13,fontFamily:"'微軟正黑體','Microsoft JhengHei',sans-serif",letterSpacing:"0.02em"}} title="開啟小視窗">⊞&#xFE0E;</button>
           <div style={{position:"relative"}} ref={funcRef}>
             <button onClick={()=>setShowFuncMenu(!showFuncMenu)} style={{background:"none",border:"none",color:C.inkMid,cursor:"pointer",padding:"6px 10px",fontSize:14,fontFamily:"'微軟正黑體','Microsoft JhengHei',sans-serif"}}>⚙&#xFE0E;</button>
-            {showFuncMenu&&(<div style={{position:"absolute",right:0,top:"calc(100% + 6px)",background:C.bgRaised,border:`1px solid ${C.border}`,borderRadius:6,minWidth:140,boxShadow:"0 4px 16px rgba(0,0,0,0.12)",zIndex:30}}>{[{icon:"🎨",label:"調整配色",action:()=>{setModal("color");setShowFuncMenu(false);}},{icon:"👥",label:"人員管理",action:()=>{setModal("member");setShowFuncMenu(false);}},{icon:"🔄",label:"重新整理",action:()=>{syncRemote();setShowFuncMenu(false);}},{icon:isAdmin?"🔓":"🔐",label:isAdmin?"登出管理員":"管理員登入",action:()=>{if(isAdmin){setIsAdmin(false);}else{setShowAdminLogin(true);}setShowFuncMenu(false);}}].map(item=>(<button key={item.label} onClick={item.action} style={{display:"flex",alignItems:"center",gap:8,width:"100%",padding:"10px 14px",background:"none",border:"none",color:C.inkMid,cursor:"pointer",fontSize:12,textAlign:"left",fontFamily:"'微軟正黑體','Microsoft JhengHei',sans-serif"}}><span>{item.icon}</span><span>{item.label}</span></button>))}</div>)}
+            {showFuncMenu&&(<div style={{position:"absolute",right:0,top:"calc(100% + 6px)",background:C.bgRaised,border:`1px solid ${C.border}`,borderRadius:6,minWidth:140,boxShadow:"0 4px 16px rgba(0,0,0,0.12)",zIndex:30}}>{[{icon:"🎨",label:"調整配色",action:()=>{setModal("color");setShowFuncMenu(false);}},{icon:"👥",label:"人員管理",action:()=>{setModal("member");setShowFuncMenu(false);}},{icon:"🔄",label:"重新整理",action:()=>{syncRemote();setShowFuncMenu(false);}},{icon:isAdmin?"🔓":"🔐",label:isAdmin?"登出管理員":"管理員登入",action:()=>{if(isAdmin){setIsAdmin(false);}else{setShowAdminLogin(true);}setShowFuncMenu(false);}},...(getKey()?[{icon:"🔑",label:"清除本機通行碼",action:()=>{setShowFuncMenu(false);signOutDevice();}}]:[])].map(item=>(<button key={item.label} onClick={item.action} style={{display:"flex",alignItems:"center",gap:8,width:"100%",padding:"10px 14px",background:"none",border:"none",color:C.inkMid,cursor:"pointer",fontSize:12,textAlign:"left",fontFamily:"'微軟正黑體','Microsoft JhengHei',sans-serif"}}><span>{item.icon}</span><span>{item.label}</span></button>))}</div>)}
           </div>
         </div>
       </header>
@@ -1571,7 +1661,7 @@ export default function App(){
 
       <footer style={{background:C.bgSunk,borderTop:`1px solid ${C.border}`,padding:"9px 16px",display:"flex",justifyContent:"space-between",fontSize:10,color:C.inkFaint,letterSpacing:"0.08em"}}>
         <span>何為設計有限公司 · whatis Design</span>
-        <span>工作進度追蹤系統 v0.7{saving?" · 儲存中…":""}</span>
+        <span>工作進度追蹤系統 v0.8{saving?" · 儲存中…":""}</span>
       </footer>
     </div>
   );

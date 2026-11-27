@@ -1,6 +1,6 @@
 // WD 看板 service worker：只快取 App 外殼，讓離線或網路不穩時仍能開啟
 // 資料請求（Google Sheets / GAS，跨網域）與寫入一律直接走網路，不經過快取
-const CACHE = 'wd-kanban-shell-v1';
+const CACHE = 'wd-kanban-shell-v2';
 const SHELL = ['/kanban.html', '/kanban-manifest.json', '/kanban-icon-192.png', '/kanban-icon-512.png',
   '/kanban-icon-maskable-512.png', '/kanban-apple-touch-icon.png'];
 

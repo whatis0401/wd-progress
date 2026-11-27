@@ -176,6 +176,11 @@ input[type=checkbox]{width:16px;height:16px;accent-color:var(--ok);flex-shrink:0
   .btn,.chip,.tab{min-height:36px}
   .x{min-width:36px;min-height:36px}
 }
+#gate{position:fixed;inset:0;z-index:1000;display:flex;align-items:center;justify-content:center;padding:16px;background:var(--bg)}
+#gate[hidden]{display:none}
+.gate-box{width:100%;max-width:320px;display:flex;flex-direction:column;gap:12px;padding:20px;border:1px solid rgba(128,128,128,.35);border-radius:6px}
+.gate-brand,.gate-note,.gate-msg{font-size:12px;opacity:.7}
+.gate-box input{font:inherit;font-size:16px;padding:9px 10px;border-radius:4px;border:1px solid rgba(128,128,128,.45);background:transparent;color:inherit}
 </style>
 </head>
 <body>
@@ -195,11 +200,20 @@ input[type=checkbox]{width:16px;height:16px;accent-color:var(--ok);flex-shrink:0
 <div class="overlay" id="modal" hidden></div>
 <div class="overlay center" id="dlg" hidden></div>
 <div id="toast" role="status"></div>
+<div id="gate" hidden>
+  <div class="gate-box" role="dialog" aria-label="團隊通行碼">
+    <div class="gate-brand">whatis Design</div>
+    <div>請輸入團隊通行碼</div>
+    <div class="gate-note" id="gate-note"></div>
+    <input id="gate-key" type="password" autocomplete="current-password" aria-label="通行碼">
+    <div class="gate-msg" id="gate-msg" aria-live="polite"></div>
+    <button class="btn primary" id="gate-ok" type="button">確認</button>
+  </div>
+</div>
 
 <script>
 // ═══ 常數 ═══════════════════════════════════════════════════
 const GAS_URL  = 'https://script.google.com/macros/s/AKfycbwsiomxJ5rB8dVRciy8OGmU6b0R6dunX8mnXWDwgzhVgwytTu6mOu6DbeBVYC7CRc2tTw/exec';
-const SHEET_ID = '1uE6tCpR6dOPoWxgdP8yw1mHc58V2nMANRI7pEMzujAg';
 const CACHE_KEY = 'wd_kanban_cache_v3';
 const THEME_KEY = 'wd_theme';
 const SYNC_MS = 120000;
@@ -281,25 +295,6 @@ const makeRow = (header, obj) => header.map(h => obj[h] ?? (h === 'owner' ? obj.
 const dataCount = rows => rows ? rows.slice(1).filter(r => String(r[0] ?? '').trim()).length : 0;
 
 // ═══ 讀取 / 寫入 API ════════════════════════════════════════
-// RFC 4180 CSV 解析（支援欄位內換行）
-function parseCSV(text){
-  const rows = []; let cells = [], cur = '', q = false;
-  for (let i = 0; i < text.length; i++){
-    const ch = text[i], next = text[i+1];
-    if (q){
-      if (ch === '"' && next === '"'){ cur += '"'; i++; }
-      else if (ch === '"') q = false;
-      else cur += ch;
-    } else if (ch === '"') q = true;
-    else if (ch === ','){ cells.push(cur); cur = ''; }
-    else if (ch === '\n' || (ch === '\r' && next === '\n')){
-      if (ch === '\r') i++;
-      cells.push(cur); rows.push(cells); cells = []; cur = '';
-    } else cur += ch;
-  }
-  if (cur || cells.length){ cells.push(cur); rows.push(cells); }
-  return rows.filter(r => r.some(c => c.trim()));
-}
 function validSheet(name, rows){
   return Array.isArray(rows) && Array.isArray(rows[0]) && REQUIRED[name].every(c => colIndex(rows[0], c) >= 0);
 }
@@ -313,24 +308,93 @@ async function fetchWithTimeout(url, opts, ms){
     throw e.name === 'AbortError' ? new Error('連線逾時') : e;
   } finally { clearTimeout(t); }
 }
-// 畫面顯示用：gviz CSV
-async function gvizGet(sheet){
-  const url = `https://docs.google.com/spreadsheets/d/${SHEET_ID}/gviz/tq?tqx=out:csv&headers=1&sheet=${encodeURIComponent(sheet)}&_=${Date.now()}`;
-  const rows = parseCSV(await fetchWithTimeout(url, {cache:'no-store'}, 30000));
-  if (!validSheet(sheet, rows)) throw new Error(`${sheet} 欄位格式不符`); // gviz 找不到分頁時會回傳第一個分頁
-  return rows;
+// ═══ 身分驗證 ═══════════════════════════════════════════════
+// 通行碼只存在本機與 Apps Script 指令碼屬性（與主系統共用）
+const KEY_STORE = 'wd_team_key';
+let memKey = '';
+const getKey = () => { try { return localStorage.getItem(KEY_STORE) || memKey; } catch(e) { return memKey; } };
+const setKey = k => { memKey = k; try { k ? localStorage.setItem(KEY_STORE, k) : localStorage.removeItem(KEY_STORE); } catch(e) {} };
+const AUTH_TEXT = {AUTH_REQUIRED:'需要團隊通行碼', AUTH_FAILED:'團隊通行碼不正確', SERVER_NOT_CONFIGURED:'後端尚未完成密碼設定'};
+class AuthError extends Error { constructor(code){ super(AUTH_TEXT[code]); this.code = code; } }
+let backendCache = null;
+
+async function gasRequest(url, opts){
+  const text = await fetchWithTimeout(url, opts, GAS_TIMEOUT_MS);
+  try { return JSON.parse(text); } catch(e) { throw new Error('GAS 回傳格式錯誤'); }
 }
-// 寫入前基準：GAS 回傳原始顯示值。gviz 會依欄位推斷型別、可能漏值，不可拿來回寫
+const postGas = body => gasRequest(GAS_URL, {method:'POST', headers:{'Content-Type':'text/plain'}, body:JSON.stringify(body)});
+const readUrl = sheet => `${GAS_URL}?sheet=${encodeURIComponent(sheet)}&_=${Date.now()}`;
+// 舊版後端會把這個請求當成一般讀取，因此不會產生任何寫入
+function backendHasAuth(){
+  const c = backendCache;
+  if (c && (c.value === true || Date.now() - c.at < 60000)) return c.promise;
+  const entry = {at:Date.now(), value:null};
+  entry.promise = gasRequest(`${GAS_URL}?action=authStatus&sheet=Members&_=${Date.now()}`, {cache:'no-store'})
+    .then(r => (entry.value = !!(r && r.wdAuth === 1)))
+    .catch(e => { if (backendCache === entry) backendCache = null; throw e; });
+  backendCache = entry;
+  return entry.promise;
+}
+async function gasCall(body, legacyUrl){
+  for (let attempt = 0; ; attempt++){
+    const secured = await backendHasAuth();
+    const res = secured ? await postGas({...body, key:getKey()})
+      : legacyUrl ? await gasRequest(legacyUrl, {cache:'no-store'}) : await postGas(body);
+    const code = res && res.success === false && AUTH_TEXT[res.error] ? res.error : '';
+    if (!code) return res;
+    if (!secured && attempt === 0){ backendCache = null; continue; }
+    showGate(code);
+    throw new AuthError(code);
+  }
+}
+function showGate(code){
+  // 通行碼失效時移除本機快取的資料（尚未寫入的變更仍保留在畫面上）
+  if (code === 'AUTH_FAILED' && !queue.length){
+    SHEETS.forEach(s => base[s] = null);
+    try { localStorage.removeItem(CACHE_KEY); } catch(e) {}
+    render();
+  }
+  const g = $('#gate');
+  if (!g.hidden) return;
+  $('#gate-note').textContent = code === 'AUTH_REQUIRED' ? '每台裝置只需輸入一次。' : AUTH_TEXT[code];
+  $('#gate-msg').textContent = ''; g.hidden = false; $('#gate-key').focus();
+}
+let gateBusy = false;
+async function submitGate(){
+  const k = $('#gate-key').value.trim();
+  if (!k || gateBusy) return;
+  gateBusy = true; $('#gate-msg').textContent = '驗證中…';
+  try {
+    const res = await postGas({action:'login', key:k});
+    if (res && res.success === true){
+      setKey(k); $('#gate').hidden = true; $('#gate-key').value = ''; $('#gate-msg').textContent = '';
+      saveCache();
+      if (queue.length){ blocked = ''; render(); renderStatus(); pump(); }
+      sync(false);
+    } else $('#gate-msg').textContent = AUTH_TEXT[res && res.error] || '驗證失敗，請稍後再試';
+  } catch(e) { $('#gate-msg').textContent = e.message || '連線失敗'; }
+  gateBusy = false;
+}
+
+async function fetchWithTimeout(url, opts, ms){
+  const ac = new AbortController(), t = setTimeout(()=>ac.abort(), ms);
+  try {
+    const r = await fetch(url, {...opts, signal: ac.signal});
+    if (!r.ok) throw new Error(`HTTP ${r.status}`);
+    return await r.text();
+  } catch(e) {
+    throw e.name === 'AbortError' ? new Error('連線逾時') : e;
+  } finally { clearTimeout(t); }
+}
+// 讀取一律經由 Apps Script，回傳原始顯示值（試算表不需對外公開）
 async function gasGet(sheet){
-  const text = await fetchWithTimeout(`${GAS_URL}?sheet=${encodeURIComponent(sheet)}&_=${Date.now()}`, {cache:'no-store'}, GAS_TIMEOUT_MS);
-  let rows; try { rows = JSON.parse(text); } catch(e) { throw new Error('GAS 回傳格式錯誤'); }
+  const rows = await gasCall({action:'read', readSheet:sheet}, readUrl(sheet));
   if (!validSheet(sheet, rows)) throw new Error(`${sheet} 讀取結果欄位不符，已中止寫入`);
   const w = rows[0].length;
   return rows.map(r => Array.from({length:w}, (_,i) => r[i] ?? ''));
 }
 async function gasPost(body){
-  const text = await fetchWithTimeout(GAS_URL, {method:'POST', headers:{'Content-Type':'text/plain'}, body:JSON.stringify(body)}, GAS_TIMEOUT_MS);
-  let res; try { res = JSON.parse(text); } catch(e) { throw new Error('GAS 寫入回應格式錯誤'); }
+  const res = await gasCall(body);
   if (res && (res.success === false || res.error)) throw new Error(String(res.error || 'GAS 寫入失敗'));
   return res;
 }
@@ -384,12 +448,12 @@ async function sync(manual){
   if (syncing) return;
   syncing = true; renderStatus();
   const started = Date.now();
-  const results = await Promise.allSettled(SHEETS.map(gvizGet));
+  const results = await Promise.allSettled(SHEETS.map(gasGet));
   const failed = [];
   results.forEach((res,i) => {
     const s = SHEETS[i];
     if (res.status !== 'fulfilled'){ failed.push(s); return; }
-    if (started - (lastWrite[s]||0) < 20000) return;              // gviz 可能尚未反映剛寫入的內容
+    if ((lastWrite[s]||0) >= started) return;                    // 讀取期間有寫入，放棄這次結果
     if (dataCount(base[s]) > 1 && dataCount(res.value) === 0){ failed.push(s); return; } // 可能讀到寫入中的空表
     base[s] = res.value;
   });
@@ -1104,6 +1168,8 @@ if ('serviceWorker' in navigator)
   navigator.serviceWorker.register('/kanban-sw.js', {scope:'/kanban.html'}).catch(e => console.warn('SW 註冊失敗', e));
 
 // ═══ 啟動 ═══════════════════════════════════════════════════
+$('#gate-ok').addEventListener('click', submitGate);
+$('#gate-key').addEventListener('keydown', e => { if (e.key === 'Enter' && !e.isComposing){ e.preventDefault(); e.stopPropagation(); submitGate(); } });
 try { const t = localStorage.getItem(THEME_KEY); if (t) document.documentElement.setAttribute('data-theme', t); } catch(e) {}
 applyThemeColor();
 loadCache();
