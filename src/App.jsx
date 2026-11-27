@@ -522,7 +522,7 @@ function paintAccent(doc,hex){const s=doc.documentElement.style;s.setProperty("-
 const STATUS_LIST=["規劃中","進行中","暫停","完成"];
 const REPAIR_STATUS=["待安排","已安排","處理中","已完成"];
 const TASK_CATEGORIES=["設計","工程","行政"];
-const APP_VERSION="1.0";
+const APP_VERSION="1.0.1";
 const NOTE_MAX=500;
 const ME_STORE="wd_me";
 const readStore=(k,fallback="")=>{try{return localStorage.getItem(k)??fallback;}catch(e){return fallback;}};
@@ -690,7 +690,12 @@ h2{font-size:12px;margin:0;color:var(--soft);letter-spacing:.08em;font-weight:70
 .warntext{color:var(--warn);font-weight:700}
 .field{display:flex;flex-direction:column;gap:5px;font-size:12px;color:var(--soft);min-width:0}
 .field input,.field select,.field textarea{width:100%;color:var(--ink)}
-.row2{display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:12px}
+.row2{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(180px,100%),1fr));gap:12px}
+/* iOS 的日期欄位有固定寬度，需解除才能依欄寬顯示 */
+@supports (-webkit-touch-callout:none){
+  input[type=date]{-webkit-appearance:none;appearance:none;display:flex;align-items:center;min-width:0;max-width:100%}
+  input[type=date]::-webkit-date-and-time-value{text-align:left;margin:0}
+}
 .card{border:1px solid var(--line);border-radius:6px;padding:14px 16px;display:flex;flex-direction:column;gap:10px;min-width:0}
 .main{flex:1;width:100%;max-width:1180px;margin:0 auto;padding:16px;display:flex;flex-direction:column;gap:14px;min-width:0}
 .main.narrow{max-width:900px}
@@ -846,6 +851,7 @@ input[type=color]{width:44px;height:34px;padding:2px}
 @media (max-width:760px){
   html,body{font-size:15px}
   input,select{height:44px;font-size:16px}
+  .row2{grid-template-columns:minmax(0,1fr)}
   textarea{font-size:16px}
   .btn{min-height:44px;font-size:14px}
   .btn.small{min-height:36px}
@@ -2325,11 +2331,15 @@ function Toast(){
     <button type="button" aria-label="關閉提示" style={{textDecoration:"none"}} onClick={dismissToast}>×</button>
   </div>);
 }
-function SaveStatus({saving,error,syncing,onRetry}){
-  if(!saving&&!error&&!syncing)return null;
-  const failed=error&&!saving;
+const cacheTime=at=>{const d=new Date(at);return Number.isNaN(d.getTime())?"上次":`${d.getMonth()+1}/${d.getDate()} ${String(d.getHours()).padStart(2,"0")}:${String(d.getMinutes()).padStart(2,"0")} `;};
+function SaveStatus({saving,error,syncing,stale,onRetry}){
+  if(!saving&&!error&&!syncing&&!stale)return null;
+  const failed=(error&&!saving)||(stale&&stale.failed);
+  const text=error&&!saving?`尚未同步：${error}`
+    :stale?(stale.failed?`尚未連線，顯示 ${cacheTime(stale.at)}的資料；修改需連線後才會寫入`:`更新中…顯示 ${cacheTime(stale.at)}的資料`)
+    :saving?"儲存中…":"同步中";
   return(<div className={failed?"fixedpill fail":"fixedpill"} role="status">
-    <span>{failed?`尚未同步：${error}`:saving?"儲存中…":"同步中"}</span>
+    <span>{text}</span>
     {failed&&<button type="button" onClick={onRetry}>重試</button>}
   </div>);
 }
@@ -2442,11 +2452,34 @@ let noteMemory=[];
 const readQueue=()=>{try{const v=JSON.parse(localStorage.getItem(NOTE_QUEUE)||"[]");return Array.isArray(v)?v:[];}catch(e){return noteMemory;}};
 const writeQueue=list=>{noteMemory=list;writeStore(NOTE_QUEUE,list.length?JSON.stringify(list):"");};
 const opKey=op=>`${op.type}:${op.type==="void"?op.id:op.note.id}`;
+// ─── 裝置快取：只存伺服器已確認的內容，開啟時先顯示，再向伺服器更新 ──
+const DATA_CACHE="wd_data_cache",NOTES_CACHE="wd_notes_cache";
+function readCache(){
+  try{
+    const c=JSON.parse(localStorage.getItem(DATA_CACHE)||"null");
+    if(!c||c.v!==APP_VERSION||!c.tables)return null;
+    const tables={};
+    for(const s of ALL_SHEETS){
+      if(c.tables[s])tables[s]=checkSheet(s,c.tables[s]);
+      else if(!OPTIONAL_SHEETS.includes(s))return null;
+    }
+    buildState(tables); // 內容無法轉換時改走一般讀取
+    return{at:c.at,tables};
+  }catch(e){console.warn(e);return null;}
+}
+const writeCache=(tables,at)=>writeStore(DATA_CACHE,JSON.stringify({v:APP_VERSION,at,tables}));
+const clearCache=()=>{writeStore(DATA_CACHE,"");writeStore(NOTES_CACHE,"");};
+function readNotesCache(){
+  try{const v=JSON.parse(localStorage.getItem(NOTES_CACHE)||"null");return Array.isArray(v)?v.filter(isItem):null;}catch(e){console.warn(e);return null;}
+}
+
 function useNotes(say){
-  const[server,setServer]=useState([]);
+  const[cached]=useState(readNotesCache);
+  const[server,setServer]=useState(cached||[]);
   const[queue,setQueue]=useState(readQueue);
-  const[status,setStatus]=useState("loading");
+  const[status,setStatus]=useState(cached?"ready":"loading");
   const ref=useRef({sending:"",version:0,timer:null});
+  useEffect(()=>{if(status==="ready")writeStore(NOTES_CACHE,JSON.stringify(server));else if(status==="off")writeStore(NOTES_CACHE,"");},[server,status]);
   const enqueue=op=>{const next=[...readQueue(),op];writeQueue(next);setQueue(next);};
   const dequeue=op=>{const next=readQueue().filter(x=>opKey(x)!==opKey(op));writeQueue(next);setQueue(next);};
   async function load(){
@@ -2548,6 +2581,10 @@ function AppRoot(){
   const busyRef=useRef(0);            // 尚未完成的照片（待標註＋上傳中）
   const live=useRef(null);            // 供只綁定一次的事件使用最新函式
   const install=useInstall();
+  const[stale,setStale]=useState(null);     // 目前顯示裝置快取時：{at, failed}
+  const staleRef=useRef(false);
+  const refreshingRef=useRef(false);
+  const retryTimer=useRef(null);
 
   function dismissToast(){clearTimeout(toastTimer.current);setToast(null);}
   function say(text,extra={}){
@@ -2568,13 +2605,61 @@ function AppRoot(){
     scheduleSave();
   }
   async function loadAll(){
+    const cached=baseRef.current?null:readCache();
+    if(cached){
+      baseRef.current=cached.tables;replaceData(buildState(cached.tables));
+      staleRef.current=true;setStale({at:cached.at,failed:false});
+      setLoadError("");setLoading(false);
+      notes.refresh();
+      return refreshCached();
+    }
     setLoading(true);setLoadError("");
     try{
       const fresh=await readSheets(ALL_SHEETS,false);
       baseRef.current=fresh;replaceData(buildState(fresh));lastSync.current=Date.now();
+      writeCache(fresh,lastSync.current);
       notes.refresh();
     }catch(e){console.error(e);setLoadError(e.message||"讀取失敗");}
     finally{setLoading(false);}
+  }
+  const withCaseSheets=dirty=>ALL_SHEETS.filter(s=>dirty.includes(s)||(CASE_SHEETS.includes(s)&&dirty.some(d=>CASE_SHEETS.includes(d))));
+  // 以快取開啟後向伺服器更新。更新完成前不寫入；期間的修改保留，套用到最新資料後再儲存
+  async function refreshCached(){
+    if(!staleRef.current||refreshingRef.current)return;
+    refreshingRef.current=true;clearTimeout(retryTimer.current);
+    setStale(s=>s&&{...s,failed:false});
+    try{
+      const fresh=await readSheets(ALL_SHEETS,false);
+      if(!staleRef.current)return;
+      const oldBase=baseRef.current,nextBase={...oldBase,...fresh};
+      const orig=serializeState(buildState(oldBase)),mine=serializeState(dataRef.current);
+      const dirty=dirtySheets(orig,mine);
+      let next=buildState(nextBase),found=[];
+      if(dirty.length){
+        const shrunk=Object.keys(fresh).find(s=>isShrunk(s,oldBase[s],fresh[s]));
+        if(shrunk){setSaveError(`${shrunk} 資料筆數異常減少，已停止寫入，請重新整理頁面確認`);return;}
+        const theirs=serializeState(next);
+        const plan=planMerge(withCaseSheets(dirty),orig,mine,theirs,theirs);
+        next=buildState({...theirs,...plan.rows});found=plan.conflicts;
+      }
+      baseRef.current=nextBase;staleRef.current=false;
+      replaceData(next);setStale(null);setSaveError("");
+      lastSync.current=Date.now();writeCache(nextBase,lastSync.current);
+      addConflicts(found);
+      if(pendingSheets().length)scheduleSave();
+    }catch(e){
+      console.warn(e);
+      if(!(e instanceof AuthError)){setStale(s=>s&&{...s,failed:true});retryTimer.current=setTimeout(()=>live.current.refreshCached(),15000);}
+    }finally{refreshingRef.current=false;}
+  }
+  // 通行碼被拒：清除快取；尚無修改時一併移除畫面上的快取資料
+  function onAuthRejected(code){
+    clearCache();
+    if(staleRef.current&&!pendingSheets().length){
+      staleRef.current=false;setStale(null);clearTimeout(retryTimer.current);
+      baseRef.current=null;replaceData(EMPTY_DATA);
+    }
+    setAuthCodeNeeded(code);
   }
   function pendingSheets(){
     if(!baseRef.current)return[];
@@ -2589,6 +2674,7 @@ function AppRoot(){
   // 先讀取最新資料 → 套用本次變更 → 只寫回有變更的工作表（同一時間只執行一次）
   async function runSave(){
     if(savingRef.current||!baseRef.current)return;
+    if(staleRef.current){refreshCached();return;}
     clearTimeout(saveTimer.current);saveTimer.current=null;
     const snapshot=serializeState(dataRef.current);
     const orig=serializeState(buildState(baseRef.current));
@@ -2617,7 +2703,7 @@ function AppRoot(){
       const confirmed=serializeState(buildState(nextBase));
       const current=serializeState(dataRef.current);
       const rebased=planMerge(written,snapshot,current,confirmed,confirmed);
-      baseRef.current=nextBase;
+      baseRef.current=nextBase;writeCache(nextBase,Date.now());
       replaceData(buildState({...current,...rebased.rows}));
       const settled=c=>c.type.startsWith("case")?CASE_SHEETS.every(s=>done[s]):!!done[c.sheet];
       addConflicts([...found.filter(settled),...rebased.conflicts]);
@@ -2630,6 +2716,7 @@ function AppRoot(){
   async function syncRemote(){
     if(!baseRef.current)return;
     notes.refresh();
+    if(staleRef.current){refreshCached();return;}
     if(savingRef.current||syncingRef.current)return;
     if(pendingSheets().length){runSave();return;}
     syncingRef.current=true;setSyncing(true);
@@ -2641,7 +2728,7 @@ function AppRoot(){
       if(shrunk){setSaveError(`${shrunk} 資料筆數異常減少，請重新整理頁面確認`);return;}
       baseRef.current={...baseRef.current,...fresh};
       replaceData(buildState(baseRef.current));
-      setSaveError("");lastSync.current=Date.now();
+      setSaveError("");lastSync.current=Date.now();writeCache(baseRef.current,lastSync.current);
     }catch(e){console.warn(e);}
     finally{syncingRef.current=false;setSyncing(false);}
   }
@@ -2653,9 +2740,9 @@ function AppRoot(){
     editVersion.current++;
     scheduleSave();
   }
-  live.current={syncRemote,runSave,pendingSheets,say,notesPending:notes.pending};
+  live.current={syncRemote,runSave,pendingSheets,say,notesPending:notes.pending,refreshCached,onAuthRejected};
 
-  useEffect(()=>{authListener=setAuthCodeNeeded;loadAll();return()=>{authListener=null;};},[]);
+  useEffect(()=>{authListener=code=>live.current.onAuthRejected(code);loadAll();return()=>{authListener=null;clearTimeout(retryTimer.current);};},[]);
   // 每 2 分鐘、切回畫面、恢復網路時同步；尚有未寫入變更時離開頁面會提醒
   useEffect(()=>{
     const sync=()=>live.current.syncRemote();
@@ -2680,7 +2767,7 @@ function AppRoot(){
   },[]);
   useEffect(()=>{paintAccent(document,accent);if(pip)paintAccent(pip.document,accent);},[accent,pip]);
   // 目前檢視的案件若已不存在，返回總覽
-  useEffect(()=>{if(!loading&&!loadError&&route.view==="case"&&!projects.some(p=>p.id===route.id))nav.go("home");},[loading,loadError,projects,route.view,route.id]);
+  useEffect(()=>{if(!loading&&!loadError&&!stale&&route.view==="case"&&!projects.some(p=>p.id===route.id))nav.go("home");},[loading,loadError,stale,projects,route.view,route.id]);
 
   // ── 資料操作 ──────────────────────────────────────────────
   const getProject=pid=>dataRef.current.projects.find(p=>p.id===pid);
@@ -2895,7 +2982,7 @@ function AppRoot(){
   }
   function signOut(){
     if(savingRef.current||busyRef.current||notes.pending||pendingSheets().length){say("尚有未儲存的變更，請待儲存完成後再清除通行碼");return;}
-    setKey("");window.location.reload();
+    setKey("");clearCache();window.location.reload();
   }
 
   const context={projects,members,templates,customRepairs,adminTasks,ops,nav,mobile,addFiles,uploading,notes,me,setMe,
@@ -2942,7 +3029,7 @@ function AppRoot(){
       </div>}
       {keyGate}
       <UpdateNotice/>
-      <SaveStatus saving={saving} error={saveError} syncing={syncing} onRetry={()=>{if(pendingSheets().length)runSave();else syncRemote();}}/>
+      <SaveStatus saving={saving} error={saveError} syncing={syncing} stale={stale} onRetry={()=>{if(pendingSheets().length)runSave();else syncRemote();}}/>
       {queue[0]&&<Annotator key={queue[0].id} item={queue[0]} remaining={queue.length-1} onAdd={nextPhoto} onSkip={()=>nextPhoto(null)}/>}
       {conflicts.length>0&&<ConflictModal conflict={conflicts[0]} count={conflicts.length} onResolve={resolveConflict}/>}
       {showAdminLogin&&<AdminLogin onClose={()=>setShowAdminLogin(false)} onSuccess={()=>{setIsAdmin(true);setShowAdminLogin(false);}}/>}
